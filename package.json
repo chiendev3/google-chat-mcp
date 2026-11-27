@@ -1,0 +1,27 @@
+{
+  "name": "google-chat-mcp-server",
+  "version": "1.0.0",
+  "description": "MCP server to send Google Chat messages via incoming webhooks or user OAuth",
+  "type": "module",
+  "bin": {
+    "google-chat-mcp-server": "lib/index.js",
+    "gchat-login": "lib/auth-cli.js",
+    "gchat-add-webhook": "lib/add-webhook-cli.js"
+  },
+  "scripts": {
+    "compile": "tsc",
+    "start": "node lib/index.js",
+    "auth": "node lib/auth-cli.js",
+    "test": "tsc && node --test \"lib/tests/*.test.js\""
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.0"
+  }
+}
