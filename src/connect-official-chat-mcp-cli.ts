@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// `gchat-connect-official`: registers Google's official Chat MCP server (chatmcp.googleapis.com)
+// in Claude Code at user scope, using a pre-registered Google OAuth client.
+// The client secret is read with hidden input (or MCP_CLIENT_SECRET) and passed to `claude` via env,
+// so it never appears in shell history, process arguments, or the chat.
+import { spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
+
+const SERVER_NAME = "google-chat-official";
+const SERVER_URL = "https://chatmcp.googleapis.com/mcp/v1";
+const CALLBACK_PORT = Number(process.env.GCHAT_OFFICIAL_CALLBACK_PORT ?? 8765);
+const CLAUDE_AI_REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+
+function ask(question: string, hidden = false): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  if (hidden) {
+    // Echo nothing while the secret is typed; readline has no public option for this.
+    (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = (s: string) => {
+      if (s.startsWith(question)) process.stdout.write(question);
+    };
+  }
+  return new Promise((resolve) =>
+    rl.question(question, (answer) => {
+      rl.close();
+      if (hidden) process.stdout.write("\n");
+      resolve(answer.trim());
+    })
+  );
+}
+
+/**
+ * Runs the claude CLI. A shell is needed on Windows to resolve claude.cmd/.exe, so the command is
+ * one string; every arg is a fixed token or validated (client ID matches CLIENT_ID_PATTERN).
+ * The secret is never an argument, only the MCP_CLIENT_SECRET env var.
+ */
+function runClaude(args: string[], env: NodeJS.ProcessEnv = process.env): number {
+  const result = spawnSync(["claude", ...args].join(" "), { stdio: "inherit", env, shell: true });
+  return result.status ?? 1;
+}
+
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9-]+\.apps\.googleusercontent\.com$/;
+
+async function main(): Promise<void> {
+  console.log(`Registers Google's Chat MCP server (${SERVER_URL}) in Claude Code as "${SERVER_NAME}".\n`);
+  console.log("Before continuing, in Google Cloud Console (same project):");
+  console.log("  1. Enable APIs: Google Chat API (chat.googleapis.com) and Google Chat MCP API (chatmcp.googleapis.com).");
+  console.log("  2. Google Auth Platform > Clients > Create client > Web application, tick");
+  console.log('     "Use this client for an AI-powered agent", and add Authorized redirect URIs:');
+  console.log(`       http://localhost:${CALLBACK_PORT}/callback   (Claude Code)`);
+  console.log(`       ${CLAUDE_AI_REDIRECT}   (claude.ai custom connector, optional)`);
+  console.log("  3. Data Access: add the chat.spaces.readonly, chat.memberships.readonly, chat.messages.readonly,");
+  console.log("     chat.messages.create, chat.users.readstate, chat.users.spacesettings scopes.");
+  console.log("  4. Sending messages also needs the Chat app configured (Google Chat API > Configuration).\n");
+
+  let clientId = process.env.GCHAT_OFFICIAL_CLIENT_ID ?? "";
+  let clientSecret = process.env.MCP_CLIENT_SECRET ?? "";
+  if ((!clientId || !clientSecret) && !process.stdin.isTTY) {
+    throw new Error(
+      "No terminal to prompt in. Run this command in your own terminal, or set GCHAT_OFFICIAL_CLIENT_ID and MCP_CLIENT_SECRET."
+    );
+  }
+  if (!clientId) clientId = await ask("OAuth client ID: ");
+  if (!clientSecret) clientSecret = await ask("OAuth client secret (hidden): ", true);
+  if (!CLIENT_ID_PATTERN.test(clientId)) throw new Error("Client ID should look like 123-abc.apps.googleusercontent.com");
+  if (!clientSecret) throw new Error("Client secret is required.");
+
+  runClaude(["mcp", "remove", SERVER_NAME, "-s", "user"]); // ignore "not found"
+  const status = runClaude(
+    [
+      "mcp", "add", "--transport", "http", "--scope", "user",
+      "--client-id", clientId, "--client-secret", "--callback-port", String(CALLBACK_PORT),
+      SERVER_NAME, SERVER_URL
+    ],
+    { ...process.env, MCP_CLIENT_SECRET: clientSecret }
+  );
+  if (status !== 0) throw new Error(`claude mcp add failed (exit ${status}).`);
+  console.log(`\nRegistered. In Claude Code run /mcp, select "${SERVER_NAME}" and choose Authenticate to sign in to Google.`);
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

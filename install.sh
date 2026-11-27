@@ -22,7 +22,7 @@ fi
 cd "$INSTALL_DIR"
 echo "==> Installing dependencies"; npm ci --no-fund --no-audit
 echo "==> Compiling"; npm run compile
-echo "==> Linking gchat-login / gchat-add-webhook commands"
+echo "==> Linking gchat-login / gchat-add-webhook / gchat-connect-official commands"
 npm link --no-fund --no-audit || echo "npm link failed (may need a user-writable npm prefix); commands are still runnable via node $INSTALL_DIR/lib/*.js"
 
 mkdir -p "$HOME/.google-chat-mcp"
@@ -41,5 +41,6 @@ cat <<EOF
 Done. Next steps:
   - Add a webhook:    gchat-add-webhook
   - OAuth (optional): save Desktop client JSON to ~/.google-chat-mcp/oauth-client.json, then run gchat-login
+  - Google's official Chat MCP (optional): run gchat-connect-official in a terminal
   - Restart Claude Code to load the server.
 EOF

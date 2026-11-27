@@ -6,7 +6,8 @@
   "bin": {
     "google-chat-mcp-server": "lib/index.js",
     "gchat-login": "lib/auth-cli.js",
-    "gchat-add-webhook": "lib/add-webhook-cli.js"
+    "gchat-add-webhook": "lib/add-webhook-cli.js",
+    "gchat-connect-official": "lib/connect-official-chat-mcp-cli.js"
   },
   "scripts": {
     "compile": "tsc",

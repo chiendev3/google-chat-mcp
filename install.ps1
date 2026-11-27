@@ -28,7 +28,7 @@ Push-Location $InstallDir
 try {
   Invoke-Step "Installing dependencies" { npm ci --no-fund --no-audit }
   Invoke-Step "Compiling" { npm run compile }
-  Invoke-Step "Linking gchat-login / gchat-add-webhook commands" { npm link --no-fund --no-audit }
+  Invoke-Step "Linking gchat-login / gchat-add-webhook / gchat-connect-official commands" { npm link --no-fund --no-audit }
 } finally {
   Pop-Location
 }
@@ -47,4 +47,5 @@ Write-Host ""
 Write-Host "Done. Next steps:"
 Write-Host "  - Add a webhook:   gchat-add-webhook"
 Write-Host "  - OAuth (optional): save Desktop client JSON to $HOME\.google-chat-mcp\oauth-client.json, then run gchat-login"
+Write-Host "  - Google's official Chat MCP (optional): run gchat-connect-official in a terminal"
 Write-Host "  - Restart Claude Code to load the server."

@@ -53,12 +53,33 @@ consent screen; *External + Testing* refresh tokens expire after 7 days.
 
 | Tool | Auth | Description |
 |---|---|---|
-| `gchat_send_message` | webhook or OAuth | Send text to exactly one of `webhook` (name), `space` (`spaces/...`), `user_email` (existing DM); optional `thread_key` / `thread_name` |
-| `gchat_list_messages` | OAuth | Read a space or DM, newest first; `after` / `before` / `thread_name` filters; page older with `before = next_before` |
+| `gchat_send_message` | webhook or OAuth | Send text to exactly one of `webhook` (name), `space` (`spaces/...`), `user_email` (existing DM); optional `thread_key` / `thread_name`; `format: "markdown"` for headings, tables, links |
+| `gchat_list_messages` | OAuth | Read a space or DM, newest first; `after` / `before` / `thread_name` filters; page older with `before = next_before`; sender includes `display_name` / `email` when Google returns them |
+| `gchat_search_messages` | OAuth | Keyword search across all spaces/DMs (`messages:search`) with `space`, `user_email`, `sender_email`, `after`/`before`, `has_attachment`, `mentions_me` filters |
 | `gchat_list_spaces` | OAuth | List spaces, group chats, DMs (paginated) |
 | `gchat_list_webhooks` | none | Configured webhook names + target space (URLs never returned) and login status |
 | `gchat_login` | none | Open Google login and wait; `force=true` to re-login |
 | `gchat_add_webhook` | none | Open the add-webhook browser form and wait for the user |
+
+## Google's official Chat MCP server (optional, side by side)
+
+Google runs a hosted Chat MCP server at `https://chatmcp.googleapis.com/mcp/v1` (GA 2026-11-24): search, read,
+send, mark read/unread, notification settings. It does not do webhooks, so the two servers complement each other.
+
+Register it in Claude Code with `gchat-connect-official`. **Run it in your own terminal, not through `!` in Claude
+Code**, because it needs a terminal to prompt in. The command:
+
+- prints the Google Cloud setup steps: enable `chat.googleapis.com` + `chatmcp.googleapis.com`, create a **Web
+  application** OAuth client with *"Use this client for an AI-powered agent"* ticked, add the redirect URIs
+  `http://localhost:8765/callback` (Claude Code) and optionally `https://claude.ai/api/mcp/auth_callback` (claude.ai
+  connector), and add the six Chat scopes under Data Access;
+- asks for the client ID and secret, with the secret hidden (or reads `GCHAT_OFFICIAL_CLIENT_ID` /
+  `MCP_CLIENT_SECRET`);
+- runs `claude mcp add --transport http --scope user --client-id … --client-secret --callback-port 8765
+  google-chat-official https://chatmcp.googleapis.com/mcp/v1`. The secret goes through env only.
+
+Then in Claude Code run `/mcp`, select `google-chat-official` and choose *Authenticate*. Override the port with
+`GCHAT_OFFICIAL_CALLBACK_PORT` if 8765 is taken (update the redirect URI to match).
 
 ## Develop
 
