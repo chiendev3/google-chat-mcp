@@ -55,7 +55,7 @@ consent screen; *External + Testing* refresh tokens expire after 7 days.
 
 | Tool | Auth | Description |
 |---|---|---|
-| `gchat_send_message` | webhook or OAuth | Send text. `to` takes the recipient as the user said it: saved webhooks, spaces and people are searched first (exact, then partial/accent-insensitive; ambiguous matches are returned to ask), then email / `spaces/...` / Chat link. `as: "bot"` sends through the space's saved webhook, `as: "me"` through OAuth. Explicit `webhook` / `space` / `user_email` also accepted; `thread_key` / `thread_name`; `format: "markdown"` |
+| `gchat_send_message` | webhook or OAuth | Send text. `to` takes the recipient as the user said it: saved webhooks, spaces and people are searched first (exact name, then an accent-insensitive match on the full name or a word start; anything uncertain, like several matches or a match inside a word, is returned so the user is asked), then email / `spaces/...` / Chat link. `as: "bot"` sends through the space's saved webhook, `as: "me"` through OAuth. Explicit `webhook` / `space` / `user_email` also accepted; `thread_key` / `thread_name`; `format: "markdown"` |
 | `gchat_list_messages` | OAuth | Read a space or DM, newest first; `after` / `before` / `thread_name` filters; page older with `before = next_before`; sender includes `display_name` / `email` when Google returns them |
 | `gchat_search_messages` | OAuth | Keyword search across all spaces/DMs (`messages:search`) with `space`, `user_email`, `sender` (email or saved name), `after`/`before`, `has_attachment`, `mentions_me` filters |
 | `gchat_list_spaces` | OAuth | List spaces, group chats, DMs (paginated) |

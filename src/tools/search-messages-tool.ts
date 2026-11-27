@@ -3,13 +3,15 @@
 // low page size, so a page always fits and the API page token can be used safely.
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { chatApiRequest, resolveSpaceName, toolError } from "../chat-api-client.js";
+import { chatApiRequest } from "../chat-api-client.js";
 import { MessageItem, toMessageItem, type ApiMessage } from "../chat-message-mapper.js";
+import { ConfigError } from "../config-paths-and-webhooks.js";
+import { IsoTimestampArg, PersonReferenceArg, SpaceReferenceArg } from "../recipient-arg-schemas.js";
+import { resolveRecipient, spaceOf } from "../recipient-resolution.js";
 import { resolvePersonEmail } from "../saved-spaces-and-people-store.js";
-import { PersonReferenceArg, SpaceReferenceArg } from "../space-reference-arg.js";
+import { runTool } from "../tool-results.js";
 
 const MAX_TEXT_PER_RESULT = 900;
-const isoTimestamp = z.iso.datetime({ offset: true });
 
 const SearchInput = z
   .object({
@@ -22,8 +24,8 @@ const SearchInput = z
     space: SpaceReferenceArg.optional(),
     user_email: PersonReferenceArg.optional().describe("Limit to the existing 1:1 DM with this person (email or saved name)"),
     sender: PersonReferenceArg.optional().describe("Only messages sent by this person (email or saved name)"),
-    after: isoTimestamp.optional().describe("Created at or after this time, e.g. '2026-11-01T00:00:00+07:00'"),
-    before: isoTimestamp.optional().describe("Created before this time"),
+    after: IsoTimestampArg.optional().describe("Created at or after this time, e.g. '2026-11-01T00:00:00+07:00'"),
+    before: IsoTimestampArg.optional().describe("Created before this time"),
     has_attachment: z.boolean().optional().describe("Only messages with attachments"),
     mentions_me: z.boolean().optional().describe("Only messages that @mention the OAuth user"),
     limit: z.number().int().min(1).max(25).default(15),
@@ -44,13 +46,27 @@ const quote = (value: string) => `"${value.replace(/["\\]/g, "")}"`;
 async function buildFilter(args: SearchArgs): Promise<string> {
   const parts: string[] = [];
   if (args.query) parts.push(args.query);
-  if (args.space || args.user_email) parts.push(`space.name = ${quote(await resolveSpaceName(args))}`);
+  const target = resolveRecipient(args, ["space", "user_email"], { required: false });
+  if (target) parts.push(`space.name = ${quote(await spaceOf(target))}`);
   if (args.sender) parts.push(`sender.name = ${quote(`users/${resolvePersonEmail(args.sender)}`)}`);
   if (args.after) parts.push(`createTime >= ${quote(args.after)}`);
   if (args.before) parts.push(`createTime < ${quote(args.before)}`);
   if (args.has_attachment) parts.push("attachment:*");
   if (args.mentions_me) parts.push("annotations.user_mentions.user.name:users/me");
+  if (!parts.length) throw new ConfigError("set query or at least one filter.");
   return parts.join(" AND ");
+}
+
+async function searchMessages(args: SearchArgs): Promise<z.infer<typeof SearchOutput>> {
+  const filter = await buildFilter(args);
+  const data = await chatApiRequest<{ results?: { message: ApiMessage }[]; nextPageToken?: string }>("spaces/-/messages:search", {
+    method: "POST",
+    body: JSON.stringify({ filter, pageSize: args.limit, ...(args.page_token ? { pageToken: args.page_token } : {}) })
+  });
+  return {
+    messages: (data.results ?? []).map((r) => toMessageItem(r.message, MAX_TEXT_PER_RESULT)),
+    ...(data.nextPageToken ? { next_page_token: data.nextPageToken } : {})
+  };
 }
 
 export function registerSearchMessagesTool(server: McpServer): void {
@@ -69,30 +85,6 @@ export function registerSearchMessagesTool(server: McpServer): void {
       outputSchema: SearchOutput,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    async (args) => {
-      if (args.space && args.user_email) {
-        return { content: [{ type: "text", text: "Error: set space or user_email, not both." }], isError: true };
-      }
-      try {
-        const filter = await buildFilter(args);
-        if (!filter) {
-          return { content: [{ type: "text", text: "Error: set query or at least one filter." }], isError: true };
-        }
-        const data = await chatApiRequest<{ results?: { message: ApiMessage }[]; nextPageToken?: string }>(
-          "spaces/-/messages:search",
-          {
-            method: "POST",
-            body: JSON.stringify({ filter, pageSize: args.limit, ...(args.page_token ? { pageToken: args.page_token } : {}) })
-          }
-        );
-        const output = {
-          messages: (data.results ?? []).map((r) => toMessageItem(r.message, MAX_TEXT_PER_RESULT)),
-          ...(data.nextPageToken ? { next_page_token: data.nextPageToken } : {})
-        };
-        return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
-      } catch (error) {
-        return toolError(error);
-      }
-    }
+    (args) => runTool(() => searchMessages(args))
   );
 }

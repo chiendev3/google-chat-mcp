@@ -1,10 +1,11 @@
 // Read-only tools that tell the model where it can send messages.
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { chatApiRequest, toolError } from "../chat-api-client.js";
+import { chatApiRequest } from "../chat-api-client.js";
 import { loadWebhooks, spaceFromWebhookUrl } from "../config-paths-and-webhooks.js";
 import { hasUsableLogin } from "../oauth-token-store.js";
 import { loadSavedPeople, loadSavedSpaces } from "../saved-spaces-and-people-store.js";
+import { runTool } from "../tool-results.js";
 
 const ListSavedOutput = z.object({
   webhooks: z.array(z.object({ name: z.string(), space: z.string() })),
@@ -36,17 +37,13 @@ export function registerListTargetsTools(server: McpServer): void {
       outputSchema: ListSavedOutput,
       annotations: { readOnlyHint: true, openWorldHint: false }
     },
-    async () => {
-      try {
-        const webhooks = [...loadWebhooks()].map(([name, url]) => ({ name, space: spaceFromWebhookUrl(url) }));
-        const spaces = [...loadSavedSpaces()].map(([name, space]) => ({ name, space }));
-        const people = [...loadSavedPeople()].map(([name, email]) => ({ name, email }));
-        const output = { webhooks, spaces, people, oauth_logged_in: hasUsableLogin() };
-        return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
-      } catch (error) {
-        return toolError(error);
-      }
-    }
+    () =>
+      runTool(() => ({
+        webhooks: [...loadWebhooks()].map(([name, url]) => ({ name, space: spaceFromWebhookUrl(url) })),
+        spaces: [...loadSavedSpaces()].map(([name, space]) => ({ name, space })),
+        people: [...loadSavedPeople()].map(([name, email]) => ({ name, email })),
+        oauth_logged_in: hasUsableLogin()
+      }))
   );
 
   server.registerTool(
@@ -70,13 +67,13 @@ export function registerListTargetsTools(server: McpServer): void {
       outputSchema: ListSpacesOutput,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    async ({ space_type, page_size, page_token }) => {
-      try {
+    ({ space_type, page_size, page_token }) =>
+      runTool(async () => {
         const query = new URLSearchParams({ pageSize: String(page_size) });
         if (page_token) query.set("pageToken", page_token);
         if (space_type) query.set("filter", `spaceType = "${space_type}"`);
         const data = await chatApiRequest<{ spaces?: ApiSpace[]; nextPageToken?: string }>(`spaces?${query}`);
-        const output = {
+        return {
           spaces: (data.spaces ?? []).map((s) => ({
             name: s.name,
             display_name: s.displayName ?? "",
@@ -84,10 +81,6 @@ export function registerListTargetsTools(server: McpServer): void {
           })),
           ...(data.nextPageToken ? { next_page_token: data.nextPageToken } : {})
         };
-        return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
-      } catch (error) {
-        return toolError(error);
-      }
-    }
+      })
   );
 }

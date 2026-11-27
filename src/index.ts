@@ -8,7 +8,13 @@ import { hasUsableLogin, isOAuthClientConfigured } from "./oauth-token-store.js"
 
 const handle = serveStdio(buildGoogleChatServer);
 console.error(`google-chat-mcp-server running on stdio (config: ${CONFIG_HOME})`);
-process.on("SIGINT", () => void handle.close());
+
+// Exit when the client goes away. A pending login or webhook form keeps a local server and timer
+// alive for minutes, which would otherwise leave an orphan process behind every closed session.
+const shutdown = () => void handle.close().finally(() => process.exit(0));
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+process.stdin.on("close", shutdown);
 
 // Auto-login at startup: only when the user opted into OAuth (client file present) and the
 // saved login is missing or lacks a scope. Set GCHAT_AUTO_LOGIN=0 to disable.

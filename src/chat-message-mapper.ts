@@ -28,7 +28,10 @@ export const MessageItem = z.object({
   attachment_count: z.number().int().optional()
 });
 
-export type MessageItemType = z.infer<typeof MessageItem>;
+type MessageItemType = z.infer<typeof MessageItem>;
+
+/** Space of a message: the `space` field when present, else derived from "spaces/X/messages/Y". */
+export const spaceOfMessage = (m: Pick<ApiMessage, "name" | "space">) => m.space?.name ?? m.name.split("/messages/")[0];
 
 /**
  * Maps an API message to the tool shape. Under user auth Google fills displayName/email only when
@@ -40,7 +43,7 @@ export function toMessageItem(m: ApiMessage, maxTextLength: number): MessageItem
   const sender = m.sender ?? {};
   return {
     name: m.name,
-    space: m.space?.name ?? m.name.split("/messages/")[0],
+    space: spaceOfMessage(m),
     create_time: m.createTime ?? "",
     sender: {
       name: sender.name ?? "unknown",

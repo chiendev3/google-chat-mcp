@@ -2,10 +2,8 @@
 // a terminal history. Served on 127.0.0.1 under a random path token (other sites cannot post to it);
 // closes after one successful save or a timeout.
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { ConfigError, WEBHOOKS_FILE, saveWebhook } from "./config-paths-and-webhooks.js";
-import { openBrowser } from "./oauth-browser-login.js";
+import { openBrowser, singleSession, startLoopbackSession } from "./loopback-browser-session.js";
 
 const FORM_TIMEOUT_MS = 10 * 60_000;
 const MAX_BODY_BYTES = 16_384;
@@ -15,8 +13,6 @@ export interface PendingWebhookForm {
   /** Resolves with the saved webhook name; rejects on timeout. */
   done: Promise<string>;
 }
-
-let pending: PendingWebhookForm | undefined;
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -40,20 +36,17 @@ ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 <button type="submit">Lưu webhook</button></form>`);
 }
 
-/** Opens (or reuses) the add-webhook form in the browser. */
-export async function startAddWebhookForm(options: { openBrowser?: boolean } = {}): Promise<PendingWebhookForm> {
-  if (pending) return pending;
-  const secretPath = `/${randomBytes(16).toString("hex")}`;
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const formUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}${secretPath}`;
 
-  const done = new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Add-webhook form timed out after 10 minutes.")), FORM_TIMEOUT_MS);
-    server.on("request", (req, res) => {
+async function createForm(): Promise<PendingWebhookForm> {
+  const secretPath = `/${randomBytes(16).toString("hex")}`;
+
+  const session = await startLoopbackSession<string>({
+    timeoutMs: FORM_TIMEOUT_MS,
+    timeoutMessage: "Add-webhook form timed out after 10 minutes. Call gchat_add_webhook to open it again.",
+    onRequest(req, res, settle) {
       const send = (status: number, html: string) =>
         res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(html);
-      if (new URL(req.url ?? "/", formUrl).pathname !== secretPath) return void res.writeHead(404).end();
+      if (new URL(req.url ?? "/", session.origin).pathname !== secretPath) return void res.writeHead(404).end();
       if (req.method === "GET") return void send(200, formHtml());
       if (req.method !== "POST") return void res.writeHead(405).end();
 
@@ -69,20 +62,18 @@ export async function startAddWebhookForm(options: { openBrowser?: boolean } = {
           const replaced = saveWebhook(name, (form.get("url") ?? "").trim());
           send(200, page(`<h2 class="ok">Đã ${replaced ? "cập nhật" : "thêm"} webhook "${escapeHtml(name)}"</h2>
 <p>Lưu tại <code>${escapeHtml(WEBHOOKS_FILE)}</code>. Có thể đóng tab này.</p>`));
-          clearTimeout(timer);
-          resolve(name);
+          settle.resolve(name);
         } catch (error) {
           send(400, formHtml(error instanceof ConfigError ? error.message : "Không lưu được webhook.", name));
         }
       });
-    });
-  }).finally(() => {
-    server.close();
-    pending = undefined;
+    }
   });
-  done.catch((error: unknown) => console.error(error)); // avoid unhandled rejection when nobody awaits
 
-  pending = { formUrl, done };
-  if (options.openBrowser !== false) openBrowser(formUrl);
-  return pending;
+  const formUrl = session.origin + secretPath;
+  openBrowser(formUrl);
+  return { formUrl, done: session.done };
 }
+
+/** Opens the add-webhook form in the browser, or returns the one already open. */
+export const startAddWebhookForm = singleSession(createForm).start;

@@ -5,22 +5,21 @@
 // so it never appears in shell history, process arguments, or the chat.
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { runCli } from "./cli-runner.js";
 
 const SERVER_NAME = "google-chat-official";
 const SERVER_URL = "https://chatmcp.googleapis.com/mcp/v1";
-const CALLBACK_PORT = Number(process.env.GCHAT_OFFICIAL_CALLBACK_PORT ?? 8765);
+const CALLBACK_PORT = Number(process.env.GCHAT_OFFICIAL_CALLBACK_PORT || 8765);
 const CLAUDE_AI_REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 
+/** Reads one line; with `hidden`, readline echoes into a discarding stream so the secret is not shown. */
 function ask(question: string, hidden = false): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-  if (hidden) {
-    // Echo nothing while the secret is typed; readline has no public option for this.
-    (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = (s: string) => {
-      if (s.startsWith(question)) process.stdout.write(question);
-    };
-  }
+  process.stdout.write(question);
+  const output = hidden ? new Writable({ write: (_chunk, _encoding, done) => done() }) : process.stdout;
+  const rl = createInterface({ input: process.stdin, output, terminal: true });
   return new Promise((resolve) =>
-    rl.question(question, (answer) => {
+    rl.question("", (answer) => {
       rl.close();
       if (hidden) process.stdout.write("\n");
       resolve(answer.trim());
@@ -40,7 +39,10 @@ function runClaude(args: string[], env: NodeJS.ProcessEnv = process.env): number
 
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9-]+\.apps\.googleusercontent\.com$/;
 
-async function main(): Promise<void> {
+runCli(async () => {
+  if (!Number.isInteger(CALLBACK_PORT) || CALLBACK_PORT < 1024 || CALLBACK_PORT > 65535) {
+    throw new Error("GCHAT_OFFICIAL_CALLBACK_PORT must be a port number between 1024 and 65535.");
+  }
   console.log(`Registers Google's Chat MCP server (${SERVER_URL}) in Claude Code as "${SERVER_NAME}".\n`);
   console.log("Before continuing, in Google Cloud Console (same project):");
   console.log("  1. Enable APIs: Google Chat API (chat.googleapis.com) and Google Chat MCP API (chatmcp.googleapis.com).");
@@ -75,9 +77,4 @@ async function main(): Promise<void> {
   );
   if (status !== 0) throw new Error(`claude mcp add failed (exit ${status}).`);
   console.log(`\nRegistered. In Claude Code run /mcp, select "${SERVER_NAME}" and choose Authenticate to sign in to Google.`);
-}
-
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
 });

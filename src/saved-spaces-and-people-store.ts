@@ -1,36 +1,29 @@
-// Saved targets: short names for spaces and people.
+// Saved targets and recipient lookup (local data only, no API calls).
 //   <home>/spaces.json  { "<name>": "spaces/AAAA..." }
 //   <home>/people.json  { "<name>": "someone@example.com" }
-// A name is unique across both files, so any `space`, `user_email` or `sender` argument can take it.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+// A name is unique across both files, so any recipient argument can take it.
 import { join } from "node:path";
-import { CONFIG_HOME, ConfigError, loadWebhooks, readJsonFile } from "./config-paths-and-webhooks.js";
+import {
+  CONFIG_HOME,
+  ConfigError,
+  assertValidName,
+  loadStringMap,
+  loadWebhooks,
+  writePrivateJson
+} from "./config-paths-and-webhooks.js";
 
-export const SPACES_FILE = join(CONFIG_HOME, "spaces.json");
-export const PEOPLE_FILE = join(CONFIG_HOME, "people.json");
-export const SAVED_NAME_PATTERN = /^[\p{L}\p{N}_.-]{1,100}$/u;
+const SPACES_FILE = join(CONFIG_HOME, "spaces.json");
+const PEOPLE_FILE = join(CONFIG_HOME, "people.json");
 const SPACE_ID = "[A-Za-z0-9_-]{5,}";
-const SPACE_RESOURCE = new RegExp(`^spaces/${SPACE_ID}$`);
+const SPACE_RESOURCE = new RegExp(`^spaces/(${SPACE_ID})$`);
+// A bare ID must look like a real one (Google IDs are ~11 chars with uppercase), so a plain
+// name such as "Hoang" or "nguyen" is never mistaken for a space.
+const BARE_SPACE_ID = /^(?=[^A-Z]*[A-Z])[A-Za-z0-9_-]{9,}$/;
+const SPACE_LINK = new RegExp(`(?:/room|/space|/dm|/app/chat|/spaces)/(${SPACE_ID})(?:[/?#]|$)`);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function loadNameMap(file: string, isValid: (value: string) => boolean): Map<string, string> {
-  const map = new Map<string, string>();
-  if (!existsSync(file)) return map;
-  const raw = readJsonFile(file);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ConfigError(`${file} must be a JSON object.`);
-  for (const [name, value] of Object.entries(raw)) {
-    if (typeof value === "string" && isValid(value)) map.set(name, value);
-  }
-  return map;
-}
-
-function writeNameMap(file: string, map: Map<string, string>): void {
-  mkdirSync(CONFIG_HOME, { recursive: true });
-  writeFileSync(file, JSON.stringify(Object.fromEntries(map), null, 2), { encoding: "utf8", mode: 0o600 });
-}
-
-export const loadSavedSpaces = () => loadNameMap(SPACES_FILE, (v) => SPACE_RESOURCE.test(v));
-export const loadSavedPeople = () => loadNameMap(PEOPLE_FILE, (v) => EMAIL.test(v));
+export const loadSavedSpaces = () => loadStringMap(SPACES_FILE, (v) => SPACE_RESOURCE.test(v), "'spaces/...' name");
+export const loadSavedPeople = () => loadStringMap(PEOPLE_FILE, (v) => EMAIL.test(v), "email");
 export const isEmail = (value: string) => EMAIL.test(value.trim());
 
 /**
@@ -40,59 +33,89 @@ export const isEmail = (value: string) => EMAIL.test(value.trim());
  */
 export function parseSpaceReference(input: string): string | undefined {
   const value = input.trim();
-  const resource = new RegExp(`^(?:spaces/)?(${SPACE_ID})$`).exec(value);
-  if (resource) return `spaces/${resource[1]}`;
-  const link = new RegExp(`(?:/room|/space|/dm|/app/chat|/spaces)/(${SPACE_ID})(?:[/?#]|$)`).exec(value);
-  return link ? `spaces/${link[1]}` : undefined;
+  const id = SPACE_RESOURCE.exec(value)?.[1] ?? BARE_SPACE_ID.exec(value)?.[0] ?? SPACE_LINK.exec(value)?.[1];
+  return id ? `spaces/${id}` : undefined;
 }
 
 export type ResolvedTarget =
   | { kind: "space"; space: string }
   | { kind: "person"; email: string }
-  | { kind: "webhook"; name: string };
+  | { kind: "webhook"; name: string; url: string };
 
-interface SavedEntry { kind: ResolvedTarget["kind"]; name: string; value: string }
+/**
+ * `full`: the whole normalized name. `wordStarts`: the normalized text from each word start
+ * ("bot-alerts" → "botalerts", "alerts"), plus the same for a person's email local part.
+ */
+interface SavedEntry { target: ResolvedTarget; name: string; full: string; wordStarts: string[] }
 
+/** Turns a display name or email into a saved-name candidate, e.g. "Team Dev (VN)" → "team-dev-vn". */
+export function slugifyName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/đ/g, "d")
+    .replace(/[^\p{L}\p{N}.]+/gu, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 100);
+}
+
+const words = (value: string) => slugifyName(value).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Fuzzy key: no accents, lowercase, only letters/digits ("Team Dev" and "team-dev" both → "teamdev"). */
+const fuzzyKey = (value: string) => words(value).join("");
+const wordStarts = (value: string) => words(value).map((_, i, all) => all.slice(i).join(""));
+
+/** Saved targets with precomputed match keys. */
 function savedEntries(includeWebhooks: boolean): SavedEntry[] {
   const entries: SavedEntry[] = [];
-  if (includeWebhooks) for (const [name, url] of loadWebhooks()) entries.push({ kind: "webhook", name, value: url });
-  for (const [name, space] of loadSavedSpaces()) entries.push({ kind: "space", name, value: space });
-  for (const [name, email] of loadSavedPeople()) entries.push({ kind: "person", name, value: email });
+  const add = (name: string, target: ResolvedTarget, alias?: string) =>
+    entries.push({ name, target, full: fuzzyKey(name), wordStarts: [...wordStarts(name), ...(alias ? wordStarts(alias) : [])] });
+  if (includeWebhooks) for (const [name, url] of loadWebhooks()) add(name, { kind: "webhook", name, url });
+  for (const [name, space] of loadSavedSpaces()) add(name, { kind: "space", space });
+  for (const [name, email] of loadSavedPeople()) add(name, { kind: "person", email }, email.split("@")[0]);
   return entries;
 }
 
-const toTarget = (e: SavedEntry): ResolvedTarget =>
-  e.kind === "webhook" ? { kind: "webhook", name: e.name } :
-  e.kind === "space" ? { kind: "space", space: e.value } :
-  { kind: "person", email: e.value };
+const describe = (entries: SavedEntry[]) => entries.map((e) => `${e.target.kind}:${e.name}`).join(", ");
 
-/** Fuzzy key: no accents, lowercase, only letters/digits ("Team Dev" and "team-dev" both → "teamdev"). */
-const fuzzyKey = (value: string) => slugifyName(value).replace(/[^\p{L}\p{N}]/gu, "");
+/**
+ * Fuzzy lookup that only auto-picks a confident match, because a wrong pick sends to the wrong person:
+ * a unique full-name match, else a unique match at a word start ("alerts" → "bot-alerts").
+ * Several word-start matches, or matches only inside a word ("an" in "tuan"), are returned as an
+ * error listing the candidates so the model asks the user.
+ */
+function fuzzyMatch(entries: SavedEntry[], input: string): SavedEntry | undefined {
+  const key = fuzzyKey(input);
+  if (key.length < 2) return undefined;
+  const full = entries.filter((e) => e.full === key);
+  if (full.length === 1) return full[0];
+  const atWordStart = entries.filter((e) => e.wordStarts.some((w) => w.startsWith(key)));
+  if (atWordStart.length === 1) return atWordStart[0];
+  const candidates = atWordStart.length ? atWordStart : entries.filter((e) => e.wordStarts.some((w) => w.includes(key)));
+  if (candidates.length) {
+    throw new ConfigError(
+      `"${input}" is not an exact saved name; possible matches: ${describe(candidates)}. Ask the user which one, then pass its exact name.`
+    );
+  }
+  return undefined;
+}
 
 /**
  * Resolves what the user called a recipient. Saved targets are searched first:
  * exact saved name, then a unique fuzzy match on the saved name or a saved person's email local part.
  * Only when nothing saved matches is the input parsed as an email, "spaces/..." name, ID, or Chat link.
+ * Webhooks are candidates only with includeWebhooks (sending); reads never go through a webhook.
  */
 export function resolveTargetReference(input: string, options: { includeWebhooks?: boolean } = {}): ResolvedTarget {
   const value = input.trim();
   const entries = savedEntries(options.includeWebhooks ?? false);
   // An exact space/person name wins over a webhook with the same name (OAuth route is more specific).
   const exact = entries.filter((e) => e.name === value);
-  if (exact.length) return toTarget(exact.find((e) => e.kind !== "webhook") ?? exact[0]);
+  if (exact.length) return (exact.find((e) => e.target.kind !== "webhook") ?? exact[0]).target;
 
-  const key = fuzzyKey(value);
-  if (key.length >= 2 && !isEmail(value) && !/^https?:/i.test(value) && !value.startsWith("spaces/")) {
-    const matches = entries.filter(
-      (e) => fuzzyKey(e.name).includes(key) || (e.kind === "person" && fuzzyKey(e.value.split("@")[0]).includes(key))
-    );
-    const full = matches.filter((e) => fuzzyKey(e.name) === key);
-    if (matches.length === 1 || full.length === 1) return toTarget(full.length === 1 ? full[0] : matches[0]);
-    if (matches.length > 1) {
-      const list = matches.map((m) => `${m.kind}:${m.name}`).join(", ");
-      throw new ConfigError(`"${input}" matches several saved targets (${list}). Ask the user which one, then pass its exact name.`);
-    }
-  }
+  const looksLiteral = isEmail(value) || /^https?:/i.test(value) || value.startsWith("spaces/");
+  const hit = looksLiteral ? undefined : fuzzyMatch(entries, value);
+  if (hit) return hit.target;
 
   if (isEmail(value)) return { kind: "person", email: value };
   const parsed = parseSpaceReference(value);
@@ -110,36 +133,18 @@ export function resolvePersonEmail(input: string): string {
   return target.email;
 }
 
-/** Turns a display name or email into a saved-name candidate, e.g. "Team Dev (VN)" → "team-dev-vn". */
-export function slugifyName(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}.]+/gu, "-")
-    .replace(/^[-.]+|[-.]+$/g, "")
-    .slice(0, 100);
-}
-
 /**
  * Adds or replaces a saved target. A name already used by the other kind is rejected so names stay
  * unambiguous. Returns the value it replaced, if any.
  */
 export function saveTarget(name: string, target: Exclude<ResolvedTarget, { kind: "webhook" }>): string | undefined {
-  if (!SAVED_NAME_PATTERN.test(name)) {
-    throw new ConfigError("Saved name may only contain letters, digits, '_', '.', '-' (max 100).");
-  }
-  const spaces = loadSavedSpaces();
-  const people = loadSavedPeople();
-  const [own, other, file, value] =
-    target.kind === "space" ? [spaces, people, SPACES_FILE, target.space] : [people, spaces, PEOPLE_FILE, target.email];
-  if (other.has(name)) {
-    throw new ConfigError(`"${name}" is already saved as a ${target.kind === "space" ? "person" : "space"}. Pick another name.`);
-  }
+  assertValidName(name);
+  const isSpace = target.kind === "space";
+  const own = isSpace ? loadSavedSpaces() : loadSavedPeople();
+  const other = isSpace ? loadSavedPeople() : loadSavedSpaces();
+  if (other.has(name)) throw new ConfigError(`"${name}" is already saved as a ${isSpace ? "person" : "space"}. Pick another name.`);
   const previous = own.get(name);
-  own.set(name, value);
-  writeNameMap(file, own);
+  own.set(name, isSpace ? target.space : target.email);
+  writePrivateJson(isSpace ? SPACES_FILE : PEOPLE_FILE, Object.fromEntries(own));
   return previous;
 }

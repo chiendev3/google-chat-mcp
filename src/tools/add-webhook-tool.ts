@@ -3,7 +3,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { startAddWebhookForm } from "../add-webhook-browser-form.js";
-import { toolError } from "../chat-api-client.js";
+import { waitUpTo } from "../loopback-browser-session.js";
+import { runTool } from "../tool-results.js";
 
 const AddWebhookOutput = z.object({
   status: z.enum(["saved", "pending"]),
@@ -26,17 +27,11 @@ export function registerAddWebhookTool(server: McpServer): void {
       outputSchema: AddWebhookOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
     },
-    async ({ wait_seconds }) => {
-      try {
+    ({ wait_seconds }) =>
+      runTool(async (): Promise<z.infer<typeof AddWebhookOutput>> => {
         const form = await startAddWebhookForm();
-        let timer: NodeJS.Timeout | undefined;
-        const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), wait_seconds * 1000); });
-        const name = await Promise.race([form.done, timeout]).finally(() => clearTimeout(timer));
-        const output = name ? { status: "saved" as const, name } : { status: "pending" as const, form_url: form.formUrl };
-        return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
-      } catch (error) {
-        return toolError(error);
-      }
-    }
+        const name = await waitUpTo(form.done, wait_seconds * 1000);
+        return name ? { status: "saved", name } : { status: "pending", form_url: form.formUrl };
+      })
   );
 }

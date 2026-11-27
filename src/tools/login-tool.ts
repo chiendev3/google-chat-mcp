@@ -1,9 +1,10 @@
 // gchat_login: opens the Google login page and waits for the user to finish it.
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { toolError } from "../chat-api-client.js";
-import { startBrowserLogin, waitForLogin } from "../oauth-browser-login.js";
+import { waitUpTo } from "../loopback-browser-session.js";
+import { activeLogin, startBrowserLogin } from "../oauth-browser-login.js";
 import { hasUsableLogin } from "../oauth-token-store.js";
+import { runTool } from "../tool-results.js";
 
 const LoginOutput = z.object({
   status: z.enum(["already_logged_in", "logged_in", "pending"]),
@@ -29,20 +30,14 @@ export function registerLoginTool(server: McpServer): void {
       outputSchema: LoginOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    async ({ force, wait_seconds }) => {
-      try {
-        let output: z.infer<typeof LoginOutput>;
-        if (!force && hasUsableLogin()) {
-          output = { status: "already_logged_in" };
-        } else {
-          const login = await startBrowserLogin();
-          const finished = await waitForLogin(login, wait_seconds * 1000);
-          output = finished ? { status: "logged_in" } : { status: "pending", auth_url: login.authUrl };
-        }
-        return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
-      } catch (error) {
-        return toolError(error);
-      }
-    }
+    ({ force, wait_seconds }) =>
+      runTool(async (): Promise<z.infer<typeof LoginOutput>> => {
+        // A login already in progress (e.g. started after a revoked token) is always awaited.
+        const inProgress = activeLogin();
+        if (!force && !inProgress && hasUsableLogin()) return { status: "already_logged_in" };
+        const login = await (inProgress ?? startBrowserLogin());
+        const finished = await waitUpTo(login.done.then(() => true), wait_seconds * 1000);
+        return finished ? { status: "logged_in" } : { status: "pending", auth_url: login.authUrl };
+      })
   );
 }
