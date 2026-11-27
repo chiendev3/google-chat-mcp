@@ -13,7 +13,14 @@ const SendMessageInput = z
       .string()
       .min(1)
       .max(MAX_TEXT_LENGTH)
-      .describe("Message text. Supports *bold*, _italic_, ~strike~, `code`, ```block```, <https://url|label>, <users/all>"),
+      .describe("Message text, written in the syntax chosen by `format`"),
+    format: z
+      .enum(["chat", "markdown"])
+      .default("chat")
+      .describe(
+        "chat: Google Chat syntax (*bold*, _italic_, ~strike~, `code`, <https://url|label>, <users/all>). " +
+          "markdown: standard Markdown (**bold**, # headings, [label](url), tables, lists)"
+      ),
     webhook: z.string().min(1).max(100).optional().describe("Configured webhook name from gchat_list_webhooks"),
     space: z
       .string()
@@ -45,9 +52,11 @@ const SendMessageOutput = z.object({
 
 type SendArgs = z.infer<typeof SendMessageInput>;
 
-function buildBody({ text, thread_key, thread_name }: SendArgs) {
+function buildBody({ text, format, thread_key, thread_name }: SendArgs) {
   const thread = thread_name ? { name: thread_name } : thread_key ? { threadKey: thread_key } : undefined;
-  return { body: { text, ...(thread ? { thread } : {}) }, threaded: Boolean(thread) };
+  // Only set markupSyntax for Markdown, so plain sends keep the space/app default.
+  const markup = format === "markdown" ? { markupSyntax: "MARKUP_SYNTAX_MARKDOWN" } : {};
+  return { body: { text, ...markup, ...(thread ? { thread } : {}) }, threaded: Boolean(thread) };
 }
 
 async function sendMessage(args: SendArgs): Promise<z.infer<typeof SendMessageOutput>> {
@@ -88,7 +97,7 @@ export function registerSendMessageTool(server: McpServer): void {
         "Set exactly one target: `webhook` (a name from gchat_list_webhooks, posts as the webhook bot), " +
         "`space` ('spaces/...' from gchat_list_spaces, posts as the OAuth user), or `user_email` (posts as the " +
         "OAuth user into the existing DM with that person; fails if no DM exists yet). Optional thread_key or " +
-        "thread_name replies in a thread. Sending cannot be undone, so only send text the user asked for.",
+        "thread_name replies in a thread. Use format='markdown' for tables, headings or Markdown links. Sending cannot be undone, so only send text the user asked for.",
       inputSchema: SendMessageInput,
       outputSchema: SendMessageOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }

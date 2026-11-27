@@ -57,7 +57,8 @@ const text = (r: Awaited<ReturnType<Client["callTool"]>>) => (r.content as { tex
 test("lists all tools", async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "gchat_add_webhook", "gchat_list_messages", "gchat_list_spaces", "gchat_list_webhooks", "gchat_login", "gchat_send_message"
+    "gchat_add_webhook", "gchat_list_messages", "gchat_list_spaces", "gchat_list_webhooks", "gchat_login",
+    "gchat_search_messages", "gchat_send_message"
   ]);
 });
 

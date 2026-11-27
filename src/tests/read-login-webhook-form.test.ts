@@ -71,7 +71,7 @@ test("list_messages sends filters, newest first, maps fields", async () => {
   assert.equal(url.searchParams.get("filter"), 'createTime > "2026-11-27T00:00:00+07:00" AND thread.name = spaces/S1/threads/t');
   assert.deepEqual(r.structuredContent, {
     space: "spaces/S1",
-    messages: [{ name: "spaces/S1/messages/a", create_time: "2026-11-27T09:00:00Z", sender: { name: "users/1", type: "HUMAN" }, text: "hi", thread_name: "spaces/S1/threads/t" }],
+    messages: [{ name: "spaces/S1/messages/a", space: "spaces/S1", create_time: "2026-11-27T09:00:00Z", sender: { name: "users/1", type: "HUMAN" }, text: "hi", thread_name: "spaces/S1/threads/t" }],
     has_more: false
   });
 });
@@ -89,6 +89,54 @@ test("list_messages bounds output and returns next_before cursor", async () => {
   assert.equal(out.messages[0].text_truncated, true);
   assert.equal(out.has_more, true);
   assert.equal(out.next_before, out.messages.at(-1)!.create_time);
+});
+
+test("sender display_name and email are passed through when Google provides them", async () => {
+  respond = () =>
+    json({ messages: [{ name: "spaces/S1/messages/b", createTime: "t", text: "x", sender: { name: "users/9", displayName: "An Nguyen", email: "an@example.com", type: "HUMAN" } }] });
+  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "S1" } });
+  const [msg] = (r.structuredContent as { messages: { sender: unknown }[] }).messages;
+  assert.deepEqual(msg.sender, { name: "users/9", display_name: "An Nguyen", email: "an@example.com", type: "HUMAN" });
+});
+
+test("search builds an AND filter across all spaces and maps results", async () => {
+  respond = () =>
+    json({
+      results: [{ message: { name: "spaces/S7/messages/m1", createTime: "2026-11-20T01:00:00Z", text: "y".repeat(1200), sender: { name: "users/2", type: "HUMAN" } } }],
+      nextPageToken: "n2"
+    });
+  const r = await client.callTool({
+    name: "gchat_search_messages",
+    arguments: { query: '"release notes"', space: "S7", sender_email: "b@example.com", after: "2026-11-01T00:00:00+07:00", has_attachment: true, limit: 10 }
+  });
+  assert.equal(calls[0].url, "https://chat.googleapis.com/v1/spaces/-/messages:search");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    filter: '"release notes" AND space.name = "spaces/S7" AND sender.name = "users/b@example.com" AND createTime >= "2026-11-01T00:00:00+07:00" AND attachment:*',
+    pageSize: 10
+  });
+  const out = r.structuredContent as { messages: { space: string; text: string; text_truncated?: boolean }[]; next_page_token?: string };
+  assert.equal(out.messages[0].space, "spaces/S7");
+  assert.equal(out.messages[0].text.length, 900);
+  assert.equal(out.messages[0].text_truncated, true);
+  assert.equal(out.next_page_token, "n2");
+});
+
+test("search requires a query or filter and passes page_token", async () => {
+  const empty = await client.callTool({ name: "gchat_search_messages", arguments: {} });
+  assert.equal(empty.isError, true);
+  assert.equal(calls.length, 0);
+  respond = () => json({});
+  await client.callTool({ name: "gchat_search_messages", arguments: { mentions_me: true, page_token: "p9" } });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { filter: "annotations.user_mentions.user.name:users/me", pageSize: 15, pageToken: "p9" });
+});
+
+test("send with format=markdown sets markupSyntax; default chat format does not", async () => {
+  respond = () => json({ name: "spaces/S1/messages/md" });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "S1", text: "# Title\n| a | b |", format: "markdown" } });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "S1", text: "*bold*" } });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { text: "# Title\n| a | b |", markupSyntax: "MARKUP_SYNTAX_MARKDOWN" });
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)), { text: "*bold*" });
 });
 
 test("list_messages via user_email resolves the DM", async () => {
