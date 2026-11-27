@@ -16,11 +16,19 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 process.stdin.on("close", shutdown);
 
-// Auto-login at startup: only when the user opted into OAuth (client file present) and the
-// saved login is missing or lacks a scope. Set GCHAT_AUTO_LOGIN=0 to disable.
+// Auto-login at startup: only when the user opted into OAuth (client file present) and the saved
+// login is missing or lacks a scope. Deferred a few seconds so short-lived spawns (health checks,
+// `claude mcp list`) exit first instead of opening a tab whose redirect would hit a dead port.
+// Set GCHAT_AUTO_LOGIN=0 to disable.
+const AUTO_LOGIN_DELAY_MS = 3_000;
+let shuttingDown = false;
+process.stdin.on("close", () => { shuttingDown = true; });
 if (process.env.GCHAT_AUTO_LOGIN !== "0" && isOAuthClientConfigured() && !hasUsableLogin()) {
-  startBrowserLogin().then(
-    (login) => console.error(`Google login needed; opened browser. URL: ${login.authUrl}`),
-    (error: unknown) => console.error("Auto-login could not start:", error)
-  );
+  setTimeout(() => {
+    if (shuttingDown || hasUsableLogin()) return;
+    startBrowserLogin().then(
+      (login) => console.error(`Google login needed; opened browser. URL: ${login.authUrl}`),
+      (error: unknown) => console.error("Auto-login could not start:", error)
+    );
+  }, AUTO_LOGIN_DELAY_MS).unref();
 }

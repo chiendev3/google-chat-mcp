@@ -23,12 +23,13 @@ const SearchInput = z
       .describe('Keywords; quote phrases, e.g. deploy "release notes". Words are ANDed.'),
     space: SpaceReferenceArg.optional(),
     user_email: PersonReferenceArg.optional().describe("Limit to the existing 1:1 DM with this person (email or saved name)"),
-    sender: PersonReferenceArg.optional().describe("Only messages sent by this person (email or saved name)"),
+    sender: PersonReferenceArg.optional().describe("Only messages sent by this person (email, saved name, or 'users/<id>' from a result)"),
     after: IsoTimestampArg.optional().describe("Created at or after this time, e.g. '2026-11-01T00:00:00+07:00'"),
     before: IsoTimestampArg.optional().describe("Created before this time"),
     has_attachment: z.boolean().optional().describe("Only messages with attachments"),
     mentions_me: z.boolean().optional().describe("Only messages that @mention the OAuth user"),
-    limit: z.number().int().min(1).max(25).default(15),
+    // 10 results × 900 chars stays under ~25k characters of JSON even when text needs escaping.
+    limit: z.number().int().min(1).max(10).default(10),
     page_token: z.string().max(2000).optional().describe("next_page_token from a previous call with the same filters")
   })
   .strict();
@@ -42,17 +43,24 @@ type SearchArgs = z.infer<typeof SearchInput>;
 
 const quote = (value: string) => `"${value.replace(/["\\]/g, "")}"`;
 
-/** Builds the search `filter`; different fields can only be combined with AND. */
+/** `users/<id>` from a previous result is used as-is; otherwise an email or saved person name. */
+const senderResource = (sender: string) => (/^users\/[\w.@+-]+$/.test(sender.trim()) ? sender.trim() : `users/${resolvePersonEmail(sender)}`);
+
+/**
+ * Builds the search `filter`; different fields can only be combined with AND. Keywords are wrapped in
+ * parentheses when other filters follow, so an `OR` inside them cannot widen the space/sender limits.
+ */
 async function buildFilter(args: SearchArgs): Promise<string> {
-  const parts: string[] = [];
-  if (args.query) parts.push(args.query);
+  const filters: string[] = [];
   const target = resolveRecipient(args, ["space", "user_email"], { required: false });
-  if (target) parts.push(`space.name = ${quote(await spaceOf(target))}`);
-  if (args.sender) parts.push(`sender.name = ${quote(`users/${resolvePersonEmail(args.sender)}`)}`);
-  if (args.after) parts.push(`createTime >= ${quote(args.after)}`);
-  if (args.before) parts.push(`createTime < ${quote(args.before)}`);
-  if (args.has_attachment) parts.push("attachment:*");
-  if (args.mentions_me) parts.push("annotations.user_mentions.user.name:users/me");
+  if (target) filters.push(`space.name = ${quote(await spaceOf(target))}`);
+  if (args.sender) filters.push(`sender.name = ${quote(senderResource(args.sender))}`);
+  if (args.after) filters.push(`createTime >= ${quote(args.after)}`);
+  if (args.before) filters.push(`createTime < ${quote(args.before)}`);
+  if (args.has_attachment) filters.push("attachment:*");
+  if (args.mentions_me) filters.push("annotations.user_mentions.user.name:users/me");
+  const keywords = args.query ? [filters.length ? `(${args.query})` : args.query] : [];
+  const parts = [...keywords, ...filters];
   if (!parts.length) throw new ConfigError("set query or at least one filter.");
   return parts.join(" AND ");
 }

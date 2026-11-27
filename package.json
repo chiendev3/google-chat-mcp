@@ -13,7 +13,7 @@
     "compile": "tsc",
     "start": "node lib/index.js",
     "auth": "node lib/auth-cli.js",
-    "test": "tsc && node --test \"lib/tests/*.test.js\""
+    "test": "tsc && node --test --test-timeout=30000 \"lib/tests/*.test.js\""
   },
   "engines": { "node": ">=20" },
   "dependencies": {

@@ -2,7 +2,8 @@
 // a terminal history. Served on 127.0.0.1 under a random path token (other sites cannot post to it);
 // closes after one successful save or a timeout.
 import { randomBytes } from "node:crypto";
-import { ConfigError, WEBHOOKS_FILE, saveWebhook } from "./config-paths-and-webhooks.js";
+import { ConfigError, WEBHOOKS_FILE } from "./config-paths-and-webhooks.js";
+import { saveWebhook } from "./saved-spaces-and-people-store.js";
 import { openBrowser, singleSession, startLoopbackSession } from "./loopback-browser-session.js";
 
 const FORM_TIMEOUT_MS = 10 * 60_000;

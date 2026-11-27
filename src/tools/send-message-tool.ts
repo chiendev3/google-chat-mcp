@@ -31,7 +31,12 @@ const SendMessageInput = z
         "bot: post through a saved webhook (shows as the webhook bot; for a space, its saved webhook is found). " +
           "me: post as the OAuth user. auto: follow what the target resolves to"
       ),
-    webhook: z.string().min(1).max(100).optional().describe("Exact configured webhook name from gchat_list_saved"),
+    webhook: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Exact saved webhook name from gchat_list_saved (posts as the bot; with as='me' posts as the user into the webhook's space)"),
     space: SpaceReferenceArg.optional(),
     user_email: PersonReferenceArg.optional().describe("Send to the existing 1:1 DM with this person (OAuth)"),
     thread_key: z.string().min(1).max(200).optional().describe("Custom thread key: replies into the thread with this key, or starts it"),
@@ -79,12 +84,30 @@ async function sendMessage(args: SendArgs): Promise<z.infer<typeof SendMessageOu
   const replyOption: Record<string, string> = threaded ? { messageReplyOption: "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" } : {};
 
   const webhookUrl = botWebhookUrl(target, args.as);
-  if (webhookUrl) return toOutput(await postToWebhook(webhookUrl, body, replyOption), "webhook", spaceFromWebhookUrl(webhookUrl));
+  if (webhookUrl) {
+    const space = spaceFromWebhookUrl(webhookUrl);
+    return toOutput(await unlessTimedOut(postToWebhook(webhookUrl, body, replyOption), space), "webhook", space);
+  }
 
   const space = await spaceOf(target);
   const query = new URLSearchParams(replyOption);
   const path = `${space}/messages${query.size ? `?${query}` : ""}`;
-  return toOutput(await chatApiRequest<ApiMessage>(path, { method: "POST", body: JSON.stringify(body) }), "oauth", space);
+  return toOutput(await unlessTimedOut(chatApiRequest<ApiMessage>(path, { method: "POST", body: JSON.stringify(body) }), space), "oauth", space);
+}
+
+/** A timed-out POST may still have been delivered, so the model must check before sending again. */
+async function unlessTimedOut<T>(request: Promise<T>, space: string): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new ConfigError(
+        `Google Chat did not answer in time; the message may or may not have been sent to ${space}. ` +
+          "Check with gchat_list_messages before sending it again."
+      );
+    }
+    throw error;
+  }
 }
 
 /** The message was sent once we get here; tolerate a sparse response instead of failing (a retry would duplicate it). */

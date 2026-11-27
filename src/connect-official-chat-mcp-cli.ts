@@ -18,6 +18,11 @@ function ask(question: string, hidden = false): Promise<string> {
   process.stdout.write(question);
   const output = hidden ? new Writable({ write: (_chunk, _encoding, done) => done() }) : process.stdout;
   const rl = createInterface({ input: process.stdin, output, terminal: true });
+  // readline swallows Ctrl+C in terminal mode; exit like a normal interrupted command.
+  rl.on("SIGINT", () => {
+    process.stdout.write("\n");
+    process.exit(130);
+  });
   return new Promise((resolve) =>
     rl.question("", (answer) => {
       rl.close();
@@ -32,8 +37,8 @@ function ask(question: string, hidden = false): Promise<string> {
  * one string; every arg is a fixed token or validated (client ID matches CLIENT_ID_PATTERN).
  * The secret is never an argument, only the MCP_CLIENT_SECRET env var.
  */
-function runClaude(args: string[], env: NodeJS.ProcessEnv = process.env): number {
-  const result = spawnSync(["claude", ...args].join(" "), { stdio: "inherit", env, shell: true });
+function runClaude(args: string[], env: NodeJS.ProcessEnv = process.env, quiet = false): number {
+  const result = spawnSync(["claude", ...args].join(" "), { stdio: quiet ? "ignore" : "inherit", env, shell: true });
   return result.status ?? 1;
 }
 
@@ -66,7 +71,9 @@ runCli(async () => {
   if (!CLIENT_ID_PATTERN.test(clientId)) throw new Error("Client ID should look like 123-abc.apps.googleusercontent.com");
   if (!clientSecret) throw new Error("Client secret is required.");
 
-  runClaude(["mcp", "remove", SERVER_NAME, "-s", "user"]); // ignore "not found"
+  // `claude mcp add` refuses an existing name, so an old registration is removed first (only if present).
+  const hadRegistration = runClaude(["mcp", "get", SERVER_NAME], process.env, true) === 0;
+  if (hadRegistration) runClaude(["mcp", "remove", SERVER_NAME, "-s", "user"], process.env, true);
   const status = runClaude(
     [
       "mcp", "add", "--transport", "http", "--scope", "user",
@@ -75,6 +82,9 @@ runCli(async () => {
     ],
     { ...process.env, MCP_CLIENT_SECRET: clientSecret }
   );
-  if (status !== 0) throw new Error(`claude mcp add failed (exit ${status}).`);
+  if (status !== 0) {
+    const note = hadRegistration ? ` The previous "${SERVER_NAME}" registration was removed; run this command again.` : "";
+    throw new Error(`claude mcp add failed (exit ${status}).${note}`);
+  }
   console.log(`\nRegistered. In Claude Code run /mcp, select "${SERVER_NAME}" and choose Authenticate to sign in to Google.`);
 });

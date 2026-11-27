@@ -14,7 +14,8 @@ export const WEBHOOKS_FILE = join(CONFIG_HOME, "webhooks.json");
 export const OAUTH_CLIENT_FILE = join(CONFIG_HOME, "oauth-client.json");
 export const TOKEN_FILE = join(CONFIG_HOME, "token.json");
 
-const WEBHOOK_URL_PREFIX = "https://chat.googleapis.com/v1/spaces/";
+const WEBHOOK_HOST = "chat.googleapis.com";
+const WEBHOOK_PATH = /^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages$/;
 const NAME_PATTERN = /^[\p{L}\p{N}_.-]{1,100}$/u;
 
 /** Raised for local configuration or input problems; the message is safe to show the model. */
@@ -33,7 +34,7 @@ export function readJsonFile(path: string): unknown {
  * temp file and renamed, so a concurrent reader never sees half-written JSON.
  */
 export function writePrivateJson(path: string, data: unknown): void {
-  mkdirSync(CONFIG_HOME, { recursive: true });
+  mkdirSync(CONFIG_HOME, { recursive: true, mode: 0o700 }); // mode applies on POSIX; Windows relies on profile ACLs
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
   renameSync(temp, path);
@@ -61,22 +62,28 @@ export function assertValidName(name: string): void {
   }
 }
 
-/** Only Google Chat webhook URLs are accepted, so a typo cannot post text to another host. */
-export const loadWebhooks = () =>
-  loadStringMap(WEBHOOKS_FILE, (url) => url.startsWith(WEBHOOK_URL_PREFIX), "Google Chat webhook URL");
-
-/** Validates and saves one webhook (adds or replaces by name). Returns true when it replaced one. */
-export function saveWebhook(name: string, url: string): boolean {
-  assertValidName(name);
-  if (!url.startsWith(WEBHOOK_URL_PREFIX) || !/[?&]key=/.test(url) || !/[?&]token=/.test(url)) {
-    throw new ConfigError("Not a Google Chat webhook URL (https://chat.googleapis.com/v1/spaces/...?key=...&token=...).");
+/**
+ * A Google Chat incoming-webhook URL: https://chat.googleapis.com/v1/spaces/<id>/messages?key=..&token=..
+ * Checked on the parsed URL (not a string prefix), so a typo or "../" path cannot point elsewhere.
+ */
+export function isWebhookUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return false;
   }
-  const hooks = loadWebhooks();
-  const replaced = hooks.has(name);
-  hooks.set(name, url);
-  writePrivateJson(WEBHOOKS_FILE, Object.fromEntries(hooks));
-  return replaced;
+  return (
+    url.protocol === "https:" &&
+    url.host === WEBHOOK_HOST &&
+    WEBHOOK_PATH.test(url.pathname) &&
+    url.searchParams.has("key") &&
+    url.searchParams.has("token")
+  );
 }
+
+/** Saved webhooks; saving goes through saveWebhook in saved-spaces-and-people-store.ts (name uniqueness). */
+export const loadWebhooks = () => loadStringMap(WEBHOOKS_FILE, isWebhookUrl, "Google Chat webhook URL");
 
 /** Space resource name ("spaces/AAAA...") parsed from a webhook URL; never exposes key/token. */
 export function spaceFromWebhookUrl(url: string): string {

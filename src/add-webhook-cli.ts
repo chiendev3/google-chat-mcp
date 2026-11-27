@@ -3,7 +3,8 @@
 // `gchat-add-webhook <name> <url>` → saves directly
 import { startAddWebhookForm } from "./add-webhook-browser-form.js";
 import { runCli } from "./cli-runner.js";
-import { WEBHOOKS_FILE, saveWebhook } from "./config-paths-and-webhooks.js";
+import { WEBHOOKS_FILE } from "./config-paths-and-webhooks.js";
+import { saveWebhook } from "./saved-spaces-and-people-store.js";
 
 runCli(async () => {
   const [name, url] = process.argv.slice(2);

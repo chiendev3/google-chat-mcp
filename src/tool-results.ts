@@ -13,17 +13,25 @@ export function toolResult<T extends Record<string, unknown>>(output: T): CallTo
 
 const errorResult = (message: string): CallToolResult => ({ content: [{ type: "text", text: `Error: ${message}` }], isError: true });
 
-const HTTP_HINTS: Record<number, string> = {
+// Token problems never reach these tables: chatApiRequest turns them into LoginRequiredError.
+const API_HINTS: Record<number, string> = {
   400: "Check the space name, thread, and message text.",
-  401: "OAuth token rejected. Call gchat_login with force=true to log in again.",
-  403: "Permission denied: the account or webhook cannot post to this space, or the Chat API is not enabled.",
+  403: "Permission denied: the account is not a member of this space, the Chat API is not enabled, or the Chat app is not configured (see README troubleshooting).",
   404: "Not found. Use gchat_list_spaces or gchat_list_saved to get a valid target.",
+  429: "Rate limited by Google Chat. Wait a few seconds before retrying."
+};
+const WEBHOOK_HINTS: Record<number, string> = {
+  400: "The webhook rejected the message; check the text and thread.",
+  401: "The webhook was rejected: it was deleted or regenerated. Ask the user to add it again with gchat_add_webhook.",
+  403: "The webhook was rejected: it was deleted, or webhooks are disabled for this space. Ask the user to add it again with gchat_add_webhook.",
+  404: "The webhook's space no longer exists or the webhook was deleted. Ask the user to add it again with gchat_add_webhook.",
   429: "Rate limited by Google Chat. Wait a few seconds before retrying."
 };
 
 /**
- * Maps any failure to an actionable `isError` result. A missing/insufficient login opens the
- * Google login page in the user's browser and tells the model to retry once the user finishes.
+ * Maps any failure to an actionable `isError` result. Only token problems (LoginRequiredError: no login,
+ * expired/revoked login, missing permission, rejected token) open the Google login page in the user's
+ * browser; every other failure is reported as a message.
  */
 export async function toolError(error: unknown): Promise<CallToolResult> {
   if (error instanceof LoginRequiredError) {
@@ -40,10 +48,7 @@ export async function toolError(error: unknown): Promise<CallToolResult> {
   if (error instanceof ConfigError) return errorResult(error.message);
   console.error(error); // unexpected or upstream failures: full detail stays in stderr logs
   if (error instanceof ChatApiError) {
-    const hint =
-      error.status === 403 && /scope/i.test(error.detail)
-        ? "The OAuth login lacks a needed scope. Call gchat_login with force=true."
-        : HTTP_HINTS[error.status] ?? "Google Chat API failed.";
+    const hint = (error.route === "webhook" ? WEBHOOK_HINTS : API_HINTS)[error.status] ?? "Google Chat failed; retry later.";
     return errorResult(`${hint} (HTTP ${error.status}: ${error.detail.slice(0, 200)})`);
   }
   if (error instanceof Error && error.name === "TimeoutError") return errorResult("Google Chat request timed out. Retry once.");

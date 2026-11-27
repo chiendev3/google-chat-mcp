@@ -51,7 +51,7 @@ test("send via webhook with thread_key posts to the webhook URL with reply optio
 
 test("send to space uses OAuth bearer token", async () => {
   stub.respond = () => json({ name: "spaces/AAAAS1xyz9/messages/m2", createTime: "2026-11-27T09:00:00Z" });
-  const r = await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1xyz9", text: "hi" } });
+  const r = await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", text: "hi" } });
   assert.equal(stub.calls[0].url, "https://chat.googleapis.com/v1/spaces/AAAAS1xyz9/messages");
   assert.equal((stub.calls[0].init.headers as Record<string, string>).Authorization, "Bearer at");
   assert.equal((r.structuredContent as { via: string }).via, "oauth");
@@ -67,7 +67,7 @@ test("send to user_email resolves the DM first", async () => {
 
 test("rejects zero or multiple targets without calling Google", async () => {
   const none = await client.callTool({ name: "gchat_send_message", arguments: { text: "x" } });
-  const two = await client.callTool({ name: "gchat_send_message", arguments: { text: "x", webhook: "team", space: "AAAAS1xyz9" } });
+  const two = await client.callTool({ name: "gchat_send_message", arguments: { text: "x", webhook: "team", space: "spaces/AAAAS1xyz9" } });
   assert.equal(none.isError, true);
   assert.equal(two.isError, true);
   assert.equal(stub.calls.length, 0);
@@ -76,7 +76,7 @@ test("rejects zero or multiple targets without calling Google", async () => {
 test("unknown webhook and invalid input are actionable errors", async () => {
   const unknown = await client.callTool({ name: "gchat_send_message", arguments: { webhook: "nope", text: "x" } });
   assert.match(text(unknown), /gchat_list_saved/);
-  const tooLong = await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1xyz9", text: "x".repeat(4097) } });
+  const tooLong = await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", text: "x".repeat(4097) } });
   assert.equal(tooLong.isError, true);
 });
 
@@ -90,7 +90,7 @@ test("upstream 403 maps to a permission hint", async () => {
 test("expired access token is refreshed and persisted before the API call", async () => {
   writeToken({ access_token: "old", expiry_date: 0 });
   stub.respond = (url) => (url.startsWith("https://oauth2.googleapis.com") ? json({ access_token: "fresh", expires_in: 3600 }) : json({ name: "spaces/AAAAS1xyz9/messages/m9" }));
-  await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1xyz9", text: "x" } });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", text: "x" } });
   assert.match(String(stub.calls[0].init.body), /grant_type=refresh_token&refresh_token=rt/);
   assert.equal((stub.calls[1].init.headers as Record<string, string>).Authorization, "Bearer fresh");
   const saved = JSON.parse(readFileSync(join(home, "token.json"), "utf8"));

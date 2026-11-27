@@ -19,6 +19,8 @@ async function createLogin(): Promise<PendingLogin> {
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("base64url");
 
+  // A code can be exchanged once; a reloaded tab or repeated redirect must not exchange it again.
+  let handled = false;
   const session = await startLoopbackSession<void>({
     timeoutMs: LOGIN_TIMEOUT_MS,
     timeoutMessage: "Google login timed out after 5 minutes. Call gchat_login to try again.",
@@ -28,15 +30,21 @@ async function createLogin(): Promise<PendingLogin> {
         res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" }).end(message);
       // Requests without our state (stray tabs, other local pages) are ignored, not fatal to the login.
       if (params.get("state") !== state) return reply(404, "Not found.");
+      if (handled) return reply(200, "This login was already processed. You can close this tab.");
       if (params.get("error")) {
+        handled = true;
         reply(400, `Login failed: ${params.get("error")}`);
         return settle.reject(new ConfigError(`Google login failed (${params.get("error")}). Call gchat_login to try again.`));
       }
       const code = params.get("code");
       if (!code) return reply(400, "Missing authorization code.");
+      handled = true;
       exchangeAuthorizationCode(code, verifier, session.origin).then(
         () => { reply(200, "Google Chat MCP login complete. You can close this tab."); settle.resolve(); },
-        (error: unknown) => { reply(400, "Token exchange failed."); settle.reject(error); }
+        (error: unknown) => {
+          reply(400, error instanceof ConfigError ? error.message : "Token exchange failed. Call gchat_login to try again.");
+          settle.reject(error);
+        }
       );
     }
   });

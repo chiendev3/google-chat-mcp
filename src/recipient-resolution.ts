@@ -1,6 +1,6 @@
 // Turns recipient arguments (`to`, `webhook`, `space`, `user_email`) into one ResolvedTarget,
 // then into a space resource name when an API call needs it.
-import { chatApiRequest } from "./chat-api-client.js";
+import { ChatApiError, chatApiRequest } from "./chat-api-client.js";
 import { ConfigError, loadWebhooks, spaceFromWebhookUrl } from "./config-paths-and-webhooks.js";
 import { resolvePersonEmail, resolveTargetReference, type ResolvedTarget } from "./saved-spaces-and-people-store.js";
 
@@ -46,7 +46,16 @@ export function resolveRecipient(
 /** Finds the existing 1:1 DM with a person; Chat API accepts an email in users/{id}. */
 async function findDirectMessageSpace(email: string): Promise<string> {
   const query = new URLSearchParams({ name: `users/${email}` });
-  return (await chatApiRequest<{ name: string }>(`spaces:findDirectMessage?${query}`)).name;
+  try {
+    return (await chatApiRequest<{ name: string }>(`spaces:findDirectMessage?${query}`)).name;
+  } catch (error) {
+    if (error instanceof ChatApiError && error.status === 404) {
+      throw new ConfigError(
+        `No 1:1 DM exists with ${email}. Ask the user to open a DM with that person in Google Chat once, then retry.`
+      );
+    }
+    throw error;
+  }
 }
 
 /** Space resource name for a target; a person maps to the existing DM (one API call). */

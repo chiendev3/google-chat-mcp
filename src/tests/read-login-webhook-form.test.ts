@@ -25,7 +25,7 @@ test("list_messages sends filters, newest first, maps fields", async () => {
     });
   const r = await client.callTool({
     name: "gchat_list_messages",
-    arguments: { space: "AAAAS1xyz9", limit: 5, after: "2026-11-27T00:00:00+07:00", thread_name: "spaces/AAAAS1xyz9/threads/t" }
+    arguments: { space: "spaces/AAAAS1xyz9", limit: 5, after: "2026-11-27T00:00:00+07:00", thread_name: "spaces/AAAAS1xyz9/threads/t" }
   });
   const url = new URL(stub.calls[0].url);
   assert.equal(url.pathname, "/v1/spaces/AAAAS1xyz9/messages");
@@ -57,7 +57,7 @@ test("list_messages bounds output and returns next_before cursor", async () => {
 test("sender display_name and email are passed through when Google provides them", async () => {
   stub.respond = () =>
     json({ messages: [{ name: "spaces/AAAAS1xyz9/messages/b", createTime: "t", text: "x", sender: { name: "users/9", displayName: "An Nguyen", email: "an@example.com", type: "HUMAN" } }] });
-  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "AAAAS1xyz9" } });
+  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "spaces/AAAAS1xyz9" } });
   const [msg] = (r.structuredContent as { messages: { sender: unknown }[] }).messages;
   assert.deepEqual(msg.sender, { name: "users/9", display_name: "An Nguyen", email: "an@example.com", type: "HUMAN" });
 });
@@ -70,12 +70,12 @@ test("search builds an AND filter across all spaces and maps results", async () 
     });
   const r = await client.callTool({
     name: "gchat_search_messages",
-    arguments: { query: '"release notes"', space: "AAAAS7xyz9", sender: "b@example.com", after: "2026-11-01T00:00:00+07:00", has_attachment: true, limit: 10 }
+    arguments: { query: '"release notes"', space: "spaces/AAAAS7xyz9", sender: "b@example.com", after: "2026-11-01T00:00:00+07:00", has_attachment: true, limit: 10 }
   });
   assert.equal(stub.calls[0].url, "https://chat.googleapis.com/v1/spaces/-/messages:search");
   assert.equal(stub.calls[0].init.method, "POST");
   assert.deepEqual(JSON.parse(String(stub.calls[0].init.body)), {
-    filter: '"release notes" AND space.name = "spaces/AAAAS7xyz9" AND sender.name = "users/b@example.com" AND createTime >= "2026-11-01T00:00:00+07:00" AND attachment:*',
+    filter: '("release notes") AND space.name = "spaces/AAAAS7xyz9" AND sender.name = "users/b@example.com" AND createTime >= "2026-11-01T00:00:00+07:00" AND attachment:*',
     pageSize: 10
   });
   const out = r.structuredContent as { messages: { space: string; text: string; text_truncated?: boolean }[]; next_page_token?: string };
@@ -91,13 +91,13 @@ test("search requires a query or filter and passes page_token", async () => {
   assert.equal(stub.calls.length, 0);
   stub.respond = () => json({});
   await client.callTool({ name: "gchat_search_messages", arguments: { mentions_me: true, page_token: "p9" } });
-  assert.deepEqual(JSON.parse(String(stub.calls[0].init.body)), { filter: "annotations.user_mentions.user.name:users/me", pageSize: 15, pageToken: "p9" });
+  assert.deepEqual(JSON.parse(String(stub.calls[0].init.body)), { filter: "annotations.user_mentions.user.name:users/me", pageSize: 10, pageToken: "p9" });
 });
 
 test("send with format=markdown sets markupSyntax; default chat format does not", async () => {
   stub.respond = () => json({ name: "spaces/AAAAS1xyz9/messages/md" });
-  await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1xyz9", text: "# Title\n| a | b |", format: "markdown" } });
-  await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1xyz9", text: "*bold*" } });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", text: "# Title\n| a | b |", format: "markdown" } });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", text: "*bold*" } });
   assert.deepEqual(JSON.parse(String(stub.calls[0].init.body)), { text: "# Title\n| a | b |", markupSyntax: "MARKUP_SYNTAX_MARKDOWN" });
   assert.deepEqual(JSON.parse(String(stub.calls[1].init.body)), { text: "*bold*" });
 });
@@ -111,7 +111,7 @@ test("list_messages via user_email resolves the DM", async () => {
 
 test("login missing a scope starts browser login and the error carries the auth URL", async () => {
   writeToken({ scope: "https://www.googleapis.com/auth/chat.messages.create" });
-  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "AAAAS1xyz9" } });
+  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "spaces/AAAAS1xyz9" } });
   assert.equal(r.isError, true);
   assert.match(text(r), /lacks chat.spaces.readonly, chat.messages.readonly/);
   const authUrl = new URL(/https:\/\/accounts\.google\.com\S+/.exec(text(r))![0].replace(/\)\.?$/, ""));
