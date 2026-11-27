@@ -29,7 +29,9 @@ All config lives in `~/.google-chat-mcp/` (override with `GCHAT_MCP_HOME`). Noth
 
 | File | Purpose |
 |---|---|
-| `webhooks.json` | `{ "<name>": "<webhook URL>" }`, written by `gchat-add-webhook` |
+| `webhooks.json` | `{ "<name>": "<webhook URL>" }`, written by `gchat-add-webhook` (bot mode) |
+| `spaces.json` | `{ "<name>": "spaces/..." }`, written by `gchat_save` |
+| `people.json` | `{ "<name>": "email" }`, written by `gchat_save` |
 | `oauth-client.json` | OAuth **Desktop app** client JSON from Google Cloud Console |
 | `token.json` | Refresh token, written by `gchat-login` |
 
@@ -53,11 +55,12 @@ consent screen; *External + Testing* refresh tokens expire after 7 days.
 
 | Tool | Auth | Description |
 |---|---|---|
-| `gchat_send_message` | webhook or OAuth | Send text to exactly one of `webhook` (name), `space` (`spaces/...`), `user_email` (existing DM); optional `thread_key` / `thread_name`; `format: "markdown"` for headings, tables, links |
+| `gchat_send_message` | webhook or OAuth | Send text. `to` takes the recipient as the user said it: saved webhooks, spaces and people are searched first (exact, then partial/accent-insensitive; ambiguous matches are returned to ask), then email / `spaces/...` / Chat link. `as: "bot"` sends through the space's saved webhook, `as: "me"` through OAuth. Explicit `webhook` / `space` / `user_email` also accepted; `thread_key` / `thread_name`; `format: "markdown"` |
 | `gchat_list_messages` | OAuth | Read a space or DM, newest first; `after` / `before` / `thread_name` filters; page older with `before = next_before`; sender includes `display_name` / `email` when Google returns them |
-| `gchat_search_messages` | OAuth | Keyword search across all spaces/DMs (`messages:search`) with `space`, `user_email`, `sender_email`, `after`/`before`, `has_attachment`, `mentions_me` filters |
+| `gchat_search_messages` | OAuth | Keyword search across all spaces/DMs (`messages:search`) with `space`, `user_email`, `sender` (email or saved name), `after`/`before`, `has_attachment`, `mentions_me` filters |
 | `gchat_list_spaces` | OAuth | List spaces, group chats, DMs (paginated) |
-| `gchat_list_webhooks` | none | Configured webhook names + target space (URLs never returned) and login status |
+| `gchat_save` | none (OAuth for default space names) | Save a space (paste its Chat link or ID) or a person (email) under a short name |
+| `gchat_list_saved` | none | Saved webhooks (+ space they post to, URLs never returned), spaces, people, and login status |
 | `gchat_login` | none | Open Google login and wait; `force=true` to re-login |
 | `gchat_add_webhook` | none | Open the add-webhook browser form and wait for the user |
 

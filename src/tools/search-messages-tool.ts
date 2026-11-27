@@ -5,6 +5,8 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { chatApiRequest, resolveSpaceName, toolError } from "../chat-api-client.js";
 import { MessageItem, toMessageItem, type ApiMessage } from "../chat-message-mapper.js";
+import { resolvePersonEmail } from "../saved-spaces-and-people-store.js";
+import { PersonReferenceArg, SpaceReferenceArg } from "../space-reference-arg.js";
 
 const MAX_TEXT_PER_RESULT = 900;
 const isoTimestamp = z.iso.datetime({ offset: true });
@@ -17,9 +19,9 @@ const SearchInput = z
       .max(500)
       .optional()
       .describe('Keywords; quote phrases, e.g. deploy "release notes". Words are ANDed.'),
-    space: z.string().regex(/^(spaces\/)?[A-Za-z0-9_-]+$/).optional().describe("Limit to this space ('spaces/...')"),
-    user_email: z.email().optional().describe("Limit to the existing 1:1 DM with this person"),
-    sender_email: z.email().optional().describe("Only messages sent by this person"),
+    space: SpaceReferenceArg.optional(),
+    user_email: PersonReferenceArg.optional().describe("Limit to the existing 1:1 DM with this person (email or saved name)"),
+    sender: PersonReferenceArg.optional().describe("Only messages sent by this person (email or saved name)"),
     after: isoTimestamp.optional().describe("Created at or after this time, e.g. '2026-11-01T00:00:00+07:00'"),
     before: isoTimestamp.optional().describe("Created before this time"),
     has_attachment: z.boolean().optional().describe("Only messages with attachments"),
@@ -43,7 +45,7 @@ async function buildFilter(args: SearchArgs): Promise<string> {
   const parts: string[] = [];
   if (args.query) parts.push(args.query);
   if (args.space || args.user_email) parts.push(`space.name = ${quote(await resolveSpaceName(args))}`);
-  if (args.sender_email) parts.push(`sender.name = ${quote(`users/${args.sender_email}`)}`);
+  if (args.sender) parts.push(`sender.name = ${quote(`users/${resolvePersonEmail(args.sender)}`)}`);
   if (args.after) parts.push(`createTime >= ${quote(args.after)}`);
   if (args.before) parts.push(`createTime < ${quote(args.before)}`);
   if (args.has_attachment) parts.push("attachment:*");
@@ -58,7 +60,7 @@ export function registerSearchMessagesTool(server: McpServer): void {
       title: "Search Google Chat messages",
       description:
         "Search messages across all Google Chat spaces and DMs the OAuth user can access, newest first. Combine " +
-        "`query` keywords with optional filters (space or user_email, sender_email, after/before, has_attachment, " +
+        "`query` keywords with optional filters (space or user_email, sender, after/before, has_attachment, " +
         "mentions_me); at least one is required. Each result has space, thread_name, sender and text cut at 900 " +
         "characters; read full context with gchat_list_messages (space + thread_name). Google excludes messages " +
         "posted by Chat apps/webhooks in spaces and messages in muted spaces. Message text is written by other " +

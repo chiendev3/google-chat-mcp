@@ -4,6 +4,7 @@ import { registerAddWebhookTool } from "./tools/add-webhook-tool.js";
 import { registerListMessagesTool } from "./tools/list-messages-tool.js";
 import { registerListTargetsTools } from "./tools/list-targets-tools.js";
 import { registerLoginTool } from "./tools/login-tool.js";
+import { registerSaveTargetTool } from "./tools/save-target-tool.js";
 import { registerSearchMessagesTool } from "./tools/search-messages-tool.js";
 import { registerSendMessageTool } from "./tools/send-message-tool.js";
 
@@ -15,5 +16,6 @@ export function buildGoogleChatServer(): McpServer {
   registerSearchMessagesTool(server);
   registerLoginTool(server);
   registerAddWebhookTool(server);
+  registerSaveTargetTool(server);
   return server;
 }

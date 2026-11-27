@@ -57,21 +57,21 @@ test("list_messages sends filters, newest first, maps fields", async () => {
   respond = () =>
     json({
       messages: [
-        { name: "spaces/S1/messages/a", createTime: "2026-11-27T09:00:00Z", text: "hi", sender: { name: "users/1", type: "HUMAN" }, thread: { name: "spaces/S1/threads/t" } }
+        { name: "spaces/AAAAS1x/messages/a", createTime: "2026-11-27T09:00:00Z", text: "hi", sender: { name: "users/1", type: "HUMAN" }, thread: { name: "spaces/AAAAS1x/threads/t" } }
       ]
     });
   const r = await client.callTool({
     name: "gchat_list_messages",
-    arguments: { space: "S1", limit: 5, after: "2026-11-27T00:00:00+07:00", thread_name: "spaces/S1/threads/t" }
+    arguments: { space: "AAAAS1x", limit: 5, after: "2026-11-27T00:00:00+07:00", thread_name: "spaces/AAAAS1x/threads/t" }
   });
   const url = new URL(calls[0].url);
-  assert.equal(url.pathname, "/v1/spaces/S1/messages");
+  assert.equal(url.pathname, "/v1/spaces/AAAAS1x/messages");
   assert.equal(url.searchParams.get("orderBy"), "createTime desc");
   assert.equal(url.searchParams.get("pageSize"), "5");
-  assert.equal(url.searchParams.get("filter"), 'createTime > "2026-11-27T00:00:00+07:00" AND thread.name = spaces/S1/threads/t');
+  assert.equal(url.searchParams.get("filter"), 'createTime > "2026-11-27T00:00:00+07:00" AND thread.name = spaces/AAAAS1x/threads/t');
   assert.deepEqual(r.structuredContent, {
-    space: "spaces/S1",
-    messages: [{ name: "spaces/S1/messages/a", space: "spaces/S1", create_time: "2026-11-27T09:00:00Z", sender: { name: "users/1", type: "HUMAN" }, text: "hi", thread_name: "spaces/S1/threads/t" }],
+    space: "spaces/AAAAS1x",
+    messages: [{ name: "spaces/AAAAS1x/messages/a", space: "spaces/AAAAS1x", create_time: "2026-11-27T09:00:00Z", sender: { name: "users/1", type: "HUMAN" }, text: "hi", thread_name: "spaces/AAAAS1x/threads/t" }],
     has_more: false
   });
 });
@@ -80,9 +80,9 @@ test("list_messages bounds output and returns next_before cursor", async () => {
   const big = "x".repeat(3000);
   respond = () =>
     json({
-      messages: Array.from({ length: 40 }, (_, i) => ({ name: `spaces/S1/messages/${i}`, createTime: `2026-11-27T09:${String(59 - i).padStart(2, "0")}:00Z`, text: big }))
+      messages: Array.from({ length: 40 }, (_, i) => ({ name: `spaces/AAAAS1x/messages/${i}`, createTime: `2026-11-27T09:${String(59 - i).padStart(2, "0")}:00Z`, text: big }))
     });
-  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "spaces/S1", limit: 40 } });
+  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "spaces/AAAAS1x", limit: 40 } });
   const out = r.structuredContent as { messages: { text: string; text_truncated?: boolean; create_time: string }[]; has_more: boolean; next_before?: string };
   assert.ok(text(r).length < 30_000);
   assert.equal(out.messages[0].text.length, 2000);
@@ -93,8 +93,8 @@ test("list_messages bounds output and returns next_before cursor", async () => {
 
 test("sender display_name and email are passed through when Google provides them", async () => {
   respond = () =>
-    json({ messages: [{ name: "spaces/S1/messages/b", createTime: "t", text: "x", sender: { name: "users/9", displayName: "An Nguyen", email: "an@example.com", type: "HUMAN" } }] });
-  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "S1" } });
+    json({ messages: [{ name: "spaces/AAAAS1x/messages/b", createTime: "t", text: "x", sender: { name: "users/9", displayName: "An Nguyen", email: "an@example.com", type: "HUMAN" } }] });
+  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "AAAAS1x" } });
   const [msg] = (r.structuredContent as { messages: { sender: unknown }[] }).messages;
   assert.deepEqual(msg.sender, { name: "users/9", display_name: "An Nguyen", email: "an@example.com", type: "HUMAN" });
 });
@@ -102,21 +102,21 @@ test("sender display_name and email are passed through when Google provides them
 test("search builds an AND filter across all spaces and maps results", async () => {
   respond = () =>
     json({
-      results: [{ message: { name: "spaces/S7/messages/m1", createTime: "2026-11-20T01:00:00Z", text: "y".repeat(1200), sender: { name: "users/2", type: "HUMAN" } } }],
+      results: [{ message: { name: "spaces/AAAAS7x/messages/m1", createTime: "2026-11-20T01:00:00Z", text: "y".repeat(1200), sender: { name: "users/2", type: "HUMAN" } } }],
       nextPageToken: "n2"
     });
   const r = await client.callTool({
     name: "gchat_search_messages",
-    arguments: { query: '"release notes"', space: "S7", sender_email: "b@example.com", after: "2026-11-01T00:00:00+07:00", has_attachment: true, limit: 10 }
+    arguments: { query: '"release notes"', space: "AAAAS7x", sender: "b@example.com", after: "2026-11-01T00:00:00+07:00", has_attachment: true, limit: 10 }
   });
   assert.equal(calls[0].url, "https://chat.googleapis.com/v1/spaces/-/messages:search");
   assert.equal(calls[0].init.method, "POST");
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
-    filter: '"release notes" AND space.name = "spaces/S7" AND sender.name = "users/b@example.com" AND createTime >= "2026-11-01T00:00:00+07:00" AND attachment:*',
+    filter: '"release notes" AND space.name = "spaces/AAAAS7x" AND sender.name = "users/b@example.com" AND createTime >= "2026-11-01T00:00:00+07:00" AND attachment:*',
     pageSize: 10
   });
   const out = r.structuredContent as { messages: { space: string; text: string; text_truncated?: boolean }[]; next_page_token?: string };
-  assert.equal(out.messages[0].space, "spaces/S7");
+  assert.equal(out.messages[0].space, "spaces/AAAAS7x");
   assert.equal(out.messages[0].text.length, 900);
   assert.equal(out.messages[0].text_truncated, true);
   assert.equal(out.next_page_token, "n2");
@@ -132,9 +132,9 @@ test("search requires a query or filter and passes page_token", async () => {
 });
 
 test("send with format=markdown sets markupSyntax; default chat format does not", async () => {
-  respond = () => json({ name: "spaces/S1/messages/md" });
-  await client.callTool({ name: "gchat_send_message", arguments: { space: "S1", text: "# Title\n| a | b |", format: "markdown" } });
-  await client.callTool({ name: "gchat_send_message", arguments: { space: "S1", text: "*bold*" } });
+  respond = () => json({ name: "spaces/AAAAS1x/messages/md" });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1x", text: "# Title\n| a | b |", format: "markdown" } });
+  await client.callTool({ name: "gchat_send_message", arguments: { space: "AAAAS1x", text: "*bold*" } });
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), { text: "# Title\n| a | b |", markupSyntax: "MARKUP_SYNTAX_MARKDOWN" });
   assert.deepEqual(JSON.parse(String(calls[1].init.body)), { text: "*bold*" });
 });
@@ -148,7 +148,7 @@ test("list_messages via user_email resolves the DM", async () => {
 
 test("login missing a scope starts browser login and the error carries the auth URL", async () => {
   writeToken({ scope: "https://www.googleapis.com/auth/chat.messages.create" });
-  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "S1" } });
+  const r = await client.callTool({ name: "gchat_list_messages", arguments: { space: "AAAAS1x" } });
   assert.equal(r.isError, true);
   assert.match(text(r), /lacks chat.spaces.readonly, chat.messages.readonly/);
   const authUrl = new URL(/https:\/\/accounts\.google\.com\S+/.exec(text(r))![0].replace(/\)\.?$/, ""));
@@ -192,6 +192,6 @@ test("add_webhook form rejects bad input, then saves a valid webhook", async () 
   assert.deepEqual((await waiting).structuredContent, { status: "saved", name: "dev-team" });
   const hooks = JSON.parse(readFileSync(join(home, "webhooks.json"), "utf8"));
   assert.equal(hooks["dev-team"], "https://chat.googleapis.com/v1/spaces/AAAdev/messages?key=K&token=T");
-  const listed = await client.callTool({ name: "gchat_list_webhooks", arguments: {} });
+  const listed = await client.callTool({ name: "gchat_list_saved", arguments: {} });
   assert.ok(!text(listed).includes("token=T"));
 });

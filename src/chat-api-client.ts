@@ -2,6 +2,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { ConfigError } from "./config-paths-and-webhooks.js";
 import { startBrowserLogin } from "./oauth-browser-login.js";
+import { resolvePersonEmail, resolveTargetReference } from "./saved-spaces-and-people-store.js";
 import { LoginRequiredError, getAccessToken } from "./oauth-token-store.js";
 
 const CHAT_API_BASE = "https://chat.googleapis.com/v1";
@@ -66,17 +67,21 @@ export async function chatApiRequest<T>(path: string, init: RequestInit = {}): P
   });
 }
 
+/** Finds the existing 1:1 DM with a person; Chat API accepts an email in users/{id}. */
+export async function findDirectMessageSpace(email: string): Promise<string> {
+  const query = new URLSearchParams({ name: `users/${email}` });
+  return (await chatApiRequest<{ name: string }>(`spaces:findDirectMessage?${query}`)).name;
+}
+
 /**
- * Turns a `space` ("spaces/X" or bare "X") or a person's email into a space resource name.
- * Email lookup finds the existing 1:1 DM; Chat API accepts an email in users/{id}.
+ * Turns a `space` or `user_email` argument into a space resource name. Both accept saved names
+ * (searched first, fuzzy), and `space` may also be a saved person, "spaces/X", an ID, or a Chat link.
  */
 export async function resolveSpaceName(target: { space?: string; user_email?: string }): Promise<string> {
-  if (target.user_email) {
-    const query = new URLSearchParams({ name: `users/${target.user_email}` });
-    return (await chatApiRequest<{ name: string }>(`spaces:findDirectMessage?${query}`)).name;
-  }
-  const space = target.space!;
-  return space.startsWith("spaces/") ? space : `spaces/${space}`;
+  if (target.user_email) return findDirectMessageSpace(resolvePersonEmail(target.user_email));
+  const resolved = resolveTargetReference(target.space!);
+  if (resolved.kind === "person") return findDirectMessageSpace(resolved.email);
+  return (resolved as { space: string }).space;
 }
 
 /** Posts to an incoming webhook URL; extra query params (thread reply option) are merged in. */
@@ -97,7 +102,7 @@ export function toolError(error: unknown): CallToolResult {
       error.status === 401 ? "OAuth token rejected. Call gchat_login with force=true to log in again." :
       error.status === 403 && /scope/i.test(error.detail) ? "The OAuth login lacks a needed scope. Call gchat_login with force=true." :
       error.status === 403 ? "Permission denied: the account or webhook cannot post to this space, or the Chat API is not enabled." :
-      error.status === 404 ? "Not found. Use gchat_list_spaces or gchat_list_webhooks to get a valid target." :
+      error.status === 404 ? "Not found. Use gchat_list_spaces or gchat_list_saved to get a valid target." :
       error.status === 429 ? "Rate limited by Google Chat. Wait a few seconds before retrying." :
       "Google Chat API failed.";
     text = `Error: ${hint} (HTTP ${error.status}: ${error.detail.slice(0, 200)})`;

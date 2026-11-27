@@ -4,9 +4,12 @@ import * as z from "zod/v4";
 import { chatApiRequest, toolError } from "../chat-api-client.js";
 import { loadWebhooks, spaceFromWebhookUrl } from "../config-paths-and-webhooks.js";
 import { hasUsableLogin } from "../oauth-token-store.js";
+import { loadSavedPeople, loadSavedSpaces } from "../saved-spaces-and-people-store.js";
 
-const ListWebhooksOutput = z.object({
+const ListSavedOutput = z.object({
   webhooks: z.array(z.object({ name: z.string(), space: z.string() })),
+  spaces: z.array(z.object({ name: z.string(), space: z.string() })),
+  people: z.array(z.object({ name: z.string(), email: z.string() })),
   oauth_logged_in: z.boolean()
 });
 
@@ -21,21 +24,24 @@ interface ApiSpace {
 
 export function registerListTargetsTools(server: McpServer): void {
   server.registerTool(
-    "gchat_list_webhooks",
+    "gchat_list_saved",
     {
-      title: "List Google Chat webhooks",
+      title: "List saved Google Chat targets",
       description:
-        "List the named incoming webhooks configured locally (name + target space) and whether a Google OAuth login " +
-        "is saved (if not, gchat_login opens the login page). " +
-        "Use a returned name as `webhook` in gchat_send_message. Webhook URLs are never returned.",
+        "List saved targets: webhooks (bot mode; name + space they post to), spaces (name + 'spaces/...') and people " +
+        "(name + email), plus whether a Google OAuth login is saved (if not, gchat_login opens the login page). " +
+        "Any saved name works as `to` in gchat_send_message. Save new ones with gchat_save (spaces, people) or " +
+        "gchat_add_webhook (webhooks). Webhook URLs are never returned.",
       inputSchema: z.object({}).strict(),
-      outputSchema: ListWebhooksOutput,
+      outputSchema: ListSavedOutput,
       annotations: { readOnlyHint: true, openWorldHint: false }
     },
     async () => {
       try {
         const webhooks = [...loadWebhooks()].map(([name, url]) => ({ name, space: spaceFromWebhookUrl(url) }));
-        const output = { webhooks, oauth_logged_in: hasUsableLogin() };
+        const spaces = [...loadSavedSpaces()].map(([name, space]) => ({ name, space }));
+        const people = [...loadSavedPeople()].map(([name, email]) => ({ name, email }));
+        const output = { webhooks, spaces, people, oauth_logged_in: hasUsableLogin() };
         return { content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output };
       } catch (error) {
         return toolError(error);
@@ -50,7 +56,7 @@ export function registerListTargetsTools(server: McpServer): void {
       description:
         "List Google Chat spaces, group chats and DMs the OAuth user belongs to (requires OAuth). Returns " +
         "name ('spaces/...'), display_name (empty for DMs) and space_type, one page at a time. " +
-        "Pass next_page_token back as page_token for more. To message a person, prefer user_email in gchat_send_message.",
+        "Pass next_page_token back as page_token for more. Save a space for reuse with gchat_save.",
       inputSchema: z
         .object({
           space_type: z
