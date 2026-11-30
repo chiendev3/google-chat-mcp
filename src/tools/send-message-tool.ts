@@ -1,5 +1,7 @@
 // gchat_send_message: one tool, two delivery routes — a saved webhook (bot) or user OAuth (me).
 // The recipient is resolved once (saved targets first), then routed by `as`.
+import { readFileSync, statSync } from "node:fs";
+import { extname, isAbsolute } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { chatApiRequest, postToWebhook } from "../chat-api-client.js";
@@ -12,10 +14,22 @@ import { runTool } from "../tool-results.js";
 
 // Google Chat caps message text at 4,096 characters.
 const MAX_TEXT_LENGTH = 4096;
+// Message files are plain text; anything else is refused so the tool cannot be pointed at arbitrary files.
+const MESSAGE_FILE_EXTENSIONS = new Set([".md", ".markdown", ".txt"]);
+const MAX_FILE_BYTES = 64 * 1024;
 
 const SendMessageInput = z
   .object({
-    text: z.string().min(1).max(MAX_TEXT_LENGTH).describe("Message text, written in the syntax chosen by `format`"),
+    text: z.string().min(1).max(MAX_TEXT_LENGTH).optional().describe("Message text, written in the syntax chosen by `format`. Set this or `file`"),
+    file: z
+      .string()
+      .min(1)
+      .max(1000)
+      .optional()
+      .describe(
+        "Absolute path to a .md/.markdown/.txt file whose UTF-8 content is the message. Line breaks and blank lines " +
+          "are sent exactly as written, so use this for any multi-line message. Set this or `text`"
+      ),
     format: z
       .enum(["chat", "markdown"])
       .default("chat")
@@ -54,7 +68,37 @@ const SendMessageOutput = z.object({
 
 type SendArgs = z.infer<typeof SendMessageInput>;
 
-function buildBody({ text, format, thread_key, thread_name }: SendArgs) {
+/** Reads a message file as-is (BOM stripped, CRLF → LF) so its line breaks reach Google Chat untouched. */
+export function readMessageFile(path: string): string {
+  if (!isAbsolute(path)) throw new ConfigError(`file must be an absolute path: ${path}`);
+  if (!MESSAGE_FILE_EXTENSIONS.has(extname(path).toLowerCase())) {
+    throw new ConfigError(`file must be a .md, .markdown or .txt file: ${path}`);
+  }
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch {
+    throw new ConfigError(`Message file not found or unreadable: ${path}`);
+  }
+  if (size > MAX_FILE_BYTES) throw new ConfigError(`Message file is too large (${size} bytes): ${path}`);
+  const raw = readFileSync(path, "utf8");
+  const text = (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw).replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+  if (!text.trim()) throw new ConfigError(`Message file is empty: ${path}`);
+  if (text.length > MAX_TEXT_LENGTH) {
+    throw new ConfigError(`Message file has ${text.length} characters; Google Chat allows ${MAX_TEXT_LENGTH}.`);
+  }
+  return text;
+}
+
+/** Exactly one of `text` / `file` carries the message. */
+function messageText({ text, file }: SendArgs): string {
+  if (text !== undefined && file !== undefined) throw new ConfigError("set text or file, not both.");
+  if (file !== undefined) return readMessageFile(file);
+  if (text === undefined) throw new ConfigError("set text or file (a .md file keeps line breaks exactly).");
+  return text;
+}
+
+function buildBody({ format, thread_key, thread_name }: SendArgs, text: string) {
   const thread = thread_name ? { name: thread_name } : thread_key ? { threadKey: thread_key } : undefined;
   // Only set markupSyntax for Markdown, so plain sends keep the space/app default.
   const markup = format === "markdown" ? { markupSyntax: "MARKUP_SYNTAX_MARKDOWN" } : {};
@@ -79,8 +123,9 @@ function botWebhookUrl(target: ResolvedTarget, as: SendArgs["as"]): string | und
 
 async function sendMessage(args: SendArgs): Promise<z.infer<typeof SendMessageOutput>> {
   if (args.thread_key && args.thread_name) throw new ConfigError("set thread_key or thread_name, not both.");
+  const text = messageText(args);
   const target = resolveRecipient(args, ["to", "webhook", "space", "user_email"], { required: true })!;
-  const { body, threaded } = buildBody(args);
+  const { body, threaded } = buildBody(args, text);
   const replyOption: Record<string, string> = threaded ? { messageReplyOption: "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" } : {};
 
   const webhookUrl = botWebhookUrl(target, args.as);
@@ -133,8 +178,10 @@ export function registerSendMessageTool(server: McpServer): void {
         "returned so you can ask the user. Explicit alternatives: `webhook` (posts as the webhook bot), `space` " +
         "('spaces/...' or Chat link, posts as the OAuth user), `user_email` (existing DM; fails if none exists). " +
         "Use as='bot' when the user wants it sent as the bot/webhook, as='me' to send as themselves. Optional " +
-        "thread_key or thread_name replies in a thread. Use format='markdown' for tables, headings or Markdown " +
-        "links. Sending cannot be undone, so only send text the user asked for.",
+        "thread_key or thread_name replies in a thread. For any message longer than one line, first write it to a " +
+        ".md file with your file-writing tool and pass its absolute path as `file` instead of `text`, so line breaks " +
+        "and blank lines are kept. Use format='markdown' for tables, headings or Markdown links. " +
+        "Sending cannot be undone, so only send text the user asked for.",
       inputSchema: SendMessageInput,
       outputSchema: SendMessageOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
