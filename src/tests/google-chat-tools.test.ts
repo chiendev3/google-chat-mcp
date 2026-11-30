@@ -57,6 +57,32 @@ test("send to space uses OAuth bearer token", async () => {
   assert.equal((r.structuredContent as { via: string }).via, "oauth");
 });
 
+test("send from a .md file keeps line breaks and blank lines exactly", async () => {
+  const file = join(home, "message.md");
+  writeFileSync(file, "﻿Chị ơi, review giúp em:\r\n\r\n- PR: https://x/pull/34\r\n- Test đã pass\r\n\r\nEm cảm ơn chị.\r\n");
+  const r = await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", file } });
+  assert.equal(r.isError, undefined);
+  const body = JSON.parse(String(stub.calls[0].init.body)) as { text: string };
+  assert.equal(body.text, "Chị ơi, review giúp em:\n\n- PR: https://x/pull/34\n- Test đã pass\n\nEm cảm ơn chị.");
+});
+
+test("message file is refused when missing, not plain text, relative, or combined with text", async () => {
+  const md = join(home, "ok.md");
+  writeFileSync(md, "hi");
+  const cases = [
+    { file: join(home, "missing.md") },
+    { file: join(home, "token.json") },
+    { file: "message.md" },
+    { file: md, text: "hi" },
+    {}
+  ];
+  for (const extra of cases) {
+    const r = await client.callTool({ name: "gchat_send_message", arguments: { space: "spaces/AAAAS1xyz9", ...extra } });
+    assert.equal(r.isError, true, JSON.stringify(extra));
+  }
+  assert.equal(stub.calls.length, 0);
+});
+
 test("send to user_email resolves the DM first", async () => {
   stub.respond = (url) => (url.includes("findDirectMessage") ? json({ name: "spaces/DM1" }) : json({ name: "spaces/DM1/messages/m3" }));
   const r = await client.callTool({ name: "gchat_send_message", arguments: { user_email: "a@example.com", text: "yo" } });
